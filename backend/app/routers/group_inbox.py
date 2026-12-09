@@ -184,7 +184,7 @@ def approve_inbox_expense(
 
     # Business rule: On approval, create the corresponding expense in expenses table!
     new_expense = Expense(
-        user_id=user.id,
+        user_id=current_user.id,
         category_id=inbox_item.category_id,
         amount=inbox_item.amount,
         description=f"[Group Approved] {inbox_item.title}",

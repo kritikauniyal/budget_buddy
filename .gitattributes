@@ -1,0 +1,8 @@
+# Exclude generated frontend files from language statistics
+frontend/node_modules/** linguist-vendored
+frontend/dist/** linguist-generated
+frontend/build/** linguist-generated
+
+# Exclude generated backend files
+backend/__pycache__/** linguist-generated
+**/*.pyc linguist-generated

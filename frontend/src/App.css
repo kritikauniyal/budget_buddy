@@ -5657,6 +5657,38 @@ body.dark-mode .period-pill-btn.active {
   border-color: #4f46e5 !important;
 }
 
+/* Brand Identity Responsive & Dark Mode Rules */
+.topbar-mobile-brand {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .topbar-mobile-brand {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+}
+
+body.dark-mode .bb-logo-wordmark {
+  color: #ffffff !important;
+}
+
+body.dark-mode .bb-logo-container {
+  stroke: #0d9488;
+  stroke-width: 1.5;
+}
+
+.auth-header {
+  padding-bottom: 4px;
+}
+
+.auth-card .auth-subtitle {
+  max-width: 320px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
 
 
 

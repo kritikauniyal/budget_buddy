@@ -212,11 +212,11 @@ export default function AuthPage({ initialMode = "login", sessionExpired = false
   return (
     <div className="auth-page-container">
       <div className="auth-card">
-        <div className="auth-header">
-          <div style={{ display: "flex", justifyContent: "center", marginBottom: "14px" }}>
-            <BudgetBuddyLogo variant="full" size={42} theme="light" />
+        <div className="auth-header" style={{ textAlign: "center", marginBottom: "22px" }}>
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: "10px" }}>
+            <BudgetBuddyLogo variant="stacked" size={56} theme="light" />
           </div>
-          <p className="auth-subtitle">
+          <p className="auth-subtitle" style={{ marginTop: "6px" }}>
             {inviteDetails
               ? `You are invited to join "${inviteDetails.group_name}"`
               : authMode === "guest_restore"

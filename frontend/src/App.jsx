@@ -185,11 +185,12 @@ function MainApp() {
     return (
       <div className="auth-page-container">
         <div style={{ textAlign: "center" }}>
-          <div style={{ margin: "0 auto 14px", display: "inline-flex" }}>
-            <BudgetBuddyLogo variant="icon" size={52} theme="dark" />
+          <div style={{ margin: "0 auto 12px", display: "inline-flex" }}>
+            <BudgetBuddyLogo variant="stacked" size={56} theme="dark" />
           </div>
-          <h3 style={{ color: "#0F172A", margin: "0 0 4px", fontSize: "1.1rem" }}>Loading Budget Buddy</h3>
-          <p style={{ color: "#64748B", margin: 0, fontSize: "0.86rem" }}>Verifying your session...</p>
+          <p style={{ color: "#CBD5E1", margin: "6px 0 0", fontSize: "0.86rem" }}>
+            Verifying your session...
+          </p>
         </div>
       </div>
     );

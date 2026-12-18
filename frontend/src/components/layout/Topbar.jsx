@@ -14,6 +14,7 @@ import {
   Sun,
   Moon
 } from "lucide-react";
+import BudgetBuddyLogo from "../common/BudgetBuddyLogo";
 
 export default function Topbar({
   activePage,
@@ -131,6 +132,10 @@ export default function Topbar({
         >
           <Menu size={21} />
         </button>
+
+        <div className="topbar-mobile-brand">
+          <BudgetBuddyLogo variant="icon" size={28} theme={isDark ? "dark" : "light"} />
+        </div>
 
         <div className="topbar-title-group">
           <div className="topbar-tagline-row">

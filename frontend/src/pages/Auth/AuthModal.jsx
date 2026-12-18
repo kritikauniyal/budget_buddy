@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { Wallet, Mail, Lock, User, Eye, EyeOff, AlertCircle, X, CheckCircle2 } from "lucide-react";
+import { Mail, Lock, User, Eye, EyeOff, AlertCircle, X, CheckCircle2 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
+import BudgetBuddyLogo from "../../components/common/BudgetBuddyLogo";
 
 export default function AuthModal({ isOpen, onClose }) {
   const { login, register } = useAuth();
@@ -66,11 +67,11 @@ export default function AuthModal({ isOpen, onClose }) {
           <X size={20} />
         </button>
 
-        <div className="auth-header">
-          <div className="auth-brand-badge">
-            <Wallet size={28} strokeWidth={2.2} />
+        <div className="auth-header" style={{ textAlign: "center", marginBottom: "18px" }}>
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: "10px" }}>
+            <BudgetBuddyLogo variant="stacked" size={48} theme="light" />
           </div>
-          <h2>{isRegister ? "Create Budget Buddy Account" : "Sign In to Budget Buddy"}</h2>
+          <h2>{isRegister ? "Create Account" : "Sign In"}</h2>
           <p>
             {isRegister
               ? "Join smart money management and track your financial growth."

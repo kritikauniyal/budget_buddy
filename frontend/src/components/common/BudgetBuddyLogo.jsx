@@ -1,24 +1,53 @@
 import React from "react";
 
+const B1_PATH =
+  "M9.5 7H15.8C19.8 7 22.8 9.9 22.8 13.7C22.8 16.3 21.4 18.4 19.3 19.6" +
+  "C21.8 20.8 23.4 23.4 23.4 26.8C23.4 31.3 20.1 34.8 15.6 34.8H9.5" +
+  "C7.6 34.8 6 33.2 6 31.3V10.5C6 8.6 7.6 7 9.5 7Z" +
+  "M11.6 11.6V17.9H15.1C16.8 17.9 18.1 16.6 18.1 14.8C18.1 13 16.8 11.6 15.1 11.6H11.6Z" +
+  "M11.6 22.4V30.1H15.3C17.4 30.1 18.8 28.5 18.8 26.2C18.8 24 17.4 22.4 15.3 22.4H11.6Z";
+
+const B2_PATH =
+  "M26.5 13.2H34.4C38.4 13.2 41.4 16.1 41.4 19.9C41.4 22.5 40 24.6 37.9 25.8" +
+  "C40.4 27 42 29.6 42 33C42 37.5 38.7 41 34.2 41H26.5" +
+  "C25.4 41 24.6 40.2 24.6 39.1V15.1C24.6 14 25.4 13.2 26.5 13.2Z" +
+  "M30.2 17.8V24.1H33.7C35.4 24.1 36.7 22.8 36.7 21C36.7 19.2 35.4 17.8 33.7 17.8H30.2Z" +
+  "M30.2 28.6V36.3H33.9C36 36.3 37.4 34.7 37.4 32.4C37.4 30.2 36 28.6 33.9 28.6H30.2Z";
+
 /**
- * Budget Buddy geometric FinTech logo:
- * Minimal wallet frame integrated with an upward balance growth trend.
+ * Budget Buddy Brand Identity (Selected Equilibrium Stepped-Wallet BB Monogram)
+ * Palette: Deep Navy (#172554), Teal (#0D9488), White (#FFFFFF)
  */
 export default function BudgetBuddyLogo({
-  variant = "full", // "full" | "icon"
+  variant = "full", // "full" | "stacked" | "icon" | "mark"
   size = 36,
   theme = "light", // "light" | "dark"
   subtitle = "",
+  className = "",
 }) {
   const isDarkSurface = theme === "dark";
+  const isStacked = variant === "stacked";
+  const showWordmark = variant === "full" || isStacked;
+  const isBareMark = variant === "mark";
+
+  const wordmarkSize = isStacked
+    ? Math.max(22, Math.round(size * 0.44))
+    : Math.max(15, Math.round(size * 0.48));
 
   return (
     <div
-      className="bb-logo-lockup"
+      className={`bb-logo-lockup ${isDarkSurface ? "is-dark" : "is-light"} ${
+        isStacked ? "is-stacked" : ""
+      } ${className}`.trim()}
       style={{
         display: "inline-flex",
+        flexDirection: isStacked ? "column" : "row",
         alignItems: "center",
-        gap: Math.max(8, Math.round(size * 0.28)),
+        justifyContent: "center",
+        gap: isStacked
+          ? Math.max(10, Math.round(size * 0.22))
+          : Math.max(9, Math.round(size * 0.26)),
+        textAlign: isStacked ? "center" : "left",
         userSelect: "none",
       }}
     >
@@ -28,63 +57,69 @@ export default function BudgetBuddyLogo({
         viewBox="0 0 48 48"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-        style={{ flexShrink: 0 }}
+        aria-label="Budget Buddy monogram"
+        role="img"
+        className="bb-logo-svg"
+        style={{ flexShrink: 0, display: "block" }}
       >
-        <rect
-          width="48"
-          height="48"
-          rx="13"
-          fill={isDarkSurface ? "#4F46E5" : "#172554"}
-        />
-        <rect
-          x="10"
-          y="14"
-          width="28"
-          height="20"
-          rx="4.5"
-          stroke="#FFFFFF"
-          strokeWidth="2.2"
+        {!isBareMark && (
+          <rect
+            x={isDarkSurface ? "0.75" : "0"}
+            y={isDarkSurface ? "0.75" : "0"}
+            width={isDarkSurface ? "46.5" : "48"}
+            height={isDarkSurface ? "46.5" : "48"}
+            rx={isDarkSurface ? "11.25" : "12"}
+            fill="#172554"
+            stroke={isDarkSurface ? "#0D9488" : "none"}
+            strokeWidth={isDarkSurface ? "1.5" : "0"}
+            className="bb-logo-container"
+          />
+        )}
+        <path
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d={B1_PATH}
+          fill={isBareMark && !isDarkSurface ? "#172554" : "#FFFFFF"}
         />
         <path
-          d="M10 20H38"
-          stroke={isDarkSurface ? "#A5B4FC" : "#4F46E5"}
-          strokeWidth="2.2"
-        />
-        <path
-          d="M28.5 27C28.5 25.3431 29.8431 24 31.5 24H38V30H31.5C29.8431 30 28.5 28.6569 28.5 27Z"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d={B2_PATH}
           fill="#0D9488"
-        />
-        <circle cx="32" cy="27" r="1.4" fill="#FFFFFF" />
-        <path
-          d="M14.5 29L18.8 24.7L21.8 27.2L26 22.8"
-          stroke="#2DD4BF"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-          strokeLinejoin="round"
         />
       </svg>
 
-      {variant === "full" && (
-        <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.15 }}>
+      {showWordmark && (
+        <div
+          className="bb-logo-text-group"
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            lineHeight: 1.15,
+            alignItems: isStacked ? "center" : "flex-start",
+          }}
+        >
           <span
+            className="bb-logo-wordmark"
             style={{
               fontFamily: "'Plus Jakarta Sans', 'Inter', sans-serif",
               fontWeight: 800,
-              fontSize: Math.max(15, Math.round(size * 0.45)),
+              fontSize: wordmarkSize,
               letterSpacing: "-0.025em",
-              color: isDarkSurface ? "#FFFFFF" : "#0F172A",
+              color: isDarkSurface ? "#FFFFFF" : "#172554",
             }}
           >
             Budget Buddy
           </span>
           {subtitle && (
             <span
+              className="bb-logo-subtitle"
               style={{
-                fontSize: "11px",
+                fontSize: isStacked ? "12px" : "10.5px",
                 fontWeight: 500,
                 color: isDarkSurface ? "#94A3B8" : "#64748B",
-                marginTop: "2px",
+                marginTop: "3px",
+                letterSpacing: "0.01em",
               }}
             >
               {subtitle}

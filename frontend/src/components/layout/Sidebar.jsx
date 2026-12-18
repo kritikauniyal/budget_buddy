@@ -114,11 +114,11 @@ export default function Sidebar({
       >
         <div className="brand">
           {collapsed ? (
-            <BudgetBuddyLogo variant="icon" size={34} theme="dark" />
+            <BudgetBuddyLogo variant="icon" size={36} theme="dark" />
           ) : (
             <BudgetBuddyLogo
               variant="full"
-              size={34}
+              size={36}
               theme="dark"
               subtitle={isGuest ? "Guest Workspace" : "FinTech Manager"}
             />

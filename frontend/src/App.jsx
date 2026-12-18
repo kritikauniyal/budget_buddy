@@ -1,26 +1,27 @@
-import React, { useEffect, useState } from "react";
-import { Users, CheckCircle2, Sparkles, ArrowRight, Check, X } from "lucide-react";
+import React, { useEffect, useState, lazy, Suspense } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Layout from "./components/layout/Layout";
-import Dashboard from "./pages/Dashboard/Dashboard";
-import IncomePage from "./pages/Income/IncomePage";
-import ExpensesPage from "./pages/Expenses/ExpensesPage";
-import TransactionsPage from "./pages/Transactions/TransactionsPage";
-import CategoriesPage from "./pages/Categories/CategoriesPage";
-import BudgetsPage from "./pages/Budgets/BudgetsPage";
-import RecurringPage from "./pages/Recurring/RecurringPage";
-import GroupInboxPage from "./pages/GroupInbox/GroupInboxPage";
-import GroupsPage from "./pages/Groups/GroupsPage";
-import ReportsPage from "./pages/Reports/ReportsPage";
-import NotificationsPage from "./pages/Notifications/NotificationsPage";
-import ProfilePage from "./pages/Profile/ProfilePage";
-import AuthPage from "./pages/Auth/AuthPage";
-import OnboardingModal from "./components/onboarding/OnboardingModal";
-import InvitePreviewSheet from "./components/invitations/InvitePreviewSheet";
 import BudgetBuddyLogo from "./components/common/BudgetBuddyLogo";
+import PageSkeleton from "./components/common/LoadingSkeleton";
 import api from "./services/api";
 import { confirmAction } from "./utils/swal";
 import "./App.css";
+
+const Dashboard = lazy(() => import("./pages/Dashboard/Dashboard"));
+const IncomePage = lazy(() => import("./pages/Income/IncomePage"));
+const ExpensesPage = lazy(() => import("./pages/Expenses/ExpensesPage"));
+const TransactionsPage = lazy(() => import("./pages/Transactions/TransactionsPage"));
+const CategoriesPage = lazy(() => import("./pages/Categories/CategoriesPage"));
+const BudgetsPage = lazy(() => import("./pages/Budgets/BudgetsPage"));
+const RecurringPage = lazy(() => import("./pages/Recurring/RecurringPage"));
+const GroupInboxPage = lazy(() => import("./pages/GroupInbox/GroupInboxPage"));
+const GroupsPage = lazy(() => import("./pages/Groups/GroupsPage"));
+const ReportsPage = lazy(() => import("./pages/Reports/ReportsPage"));
+const NotificationsPage = lazy(() => import("./pages/Notifications/NotificationsPage"));
+const ProfilePage = lazy(() => import("./pages/Profile/ProfilePage"));
+const AuthPage = lazy(() => import("./pages/Auth/AuthPage"));
+const OnboardingModal = lazy(() => import("./components/onboarding/OnboardingModal"));
+const InvitePreviewSheet = lazy(() => import("./components/invitations/InvitePreviewSheet"));
 
 function MainApp() {
   const { user, logout, isAuthenticated, loading: authLoading, sessionExpired } = useAuth();
@@ -250,16 +251,18 @@ function MainApp() {
   if (!isAuthenticated && pendingInvite) {
     return (
       <div className="auth-page-container" style={{ background: "linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%)" }}>
-        <InvitePreviewSheet
-          invite={pendingInvite}
-          onJoinSuccess={handleInviteJoinSuccess}
-          onOpenGroup={handleInviteOpenGroup}
-          onClose={handleInviteClose}
-          onOpenRestore={() => {
-            setPendingInvite(null);
-            setForceAuthMode("guest_restore");
-          }}
-        />
+        <Suspense fallback={<BudgetBuddyLogo variant="stacked" size={48} theme="light" />}>
+          <InvitePreviewSheet
+            invite={pendingInvite}
+            onJoinSuccess={handleInviteJoinSuccess}
+            onOpenGroup={handleInviteOpenGroup}
+            onClose={handleInviteClose}
+            onOpenRestore={() => {
+              setPendingInvite(null);
+              setForceAuthMode("guest_restore");
+            }}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -267,10 +270,16 @@ function MainApp() {
   // If not logged in and no pending invite to preview, show AuthPage (with Guest Restore option)
   if (!isAuthenticated && !pendingInvite) {
     return (
-      <AuthPage
-        initialMode={forceAuthMode || (sessionExpired ? "guest_restore" : "login")}
-        sessionExpired={sessionExpired}
-      />
+      <Suspense fallback={
+        <div className="auth-page-container">
+          <BudgetBuddyLogo variant="stacked" size={56} theme="dark" />
+        </div>
+      }>
+        <AuthPage
+          initialMode={forceAuthMode || (sessionExpired ? "guest_restore" : "login")}
+          sessionExpired={sessionExpired}
+        />
+      </Suspense>
     );
   }
 
@@ -414,30 +423,35 @@ function MainApp() {
             </button>
           </div>
         )}
-        {renderActiveModule()}
+        <Suspense fallback={<PageSkeleton />}>
+          {renderActiveModule()}
+        </Suspense>
       </Layout>
 
       {/* Dedicated Join Group Invitation Sheet matching reference screenshot */}
       {pendingInvite && (
-        <InvitePreviewSheet
-          invite={pendingInvite}
-          onJoinSuccess={handleInviteJoinSuccess}
-          onOpenGroup={handleInviteOpenGroup}
-          onClose={handleInviteClose}
-        />
+        <Suspense fallback={null}>
+          <InvitePreviewSheet
+            invite={pendingInvite}
+            onJoinSuccess={handleInviteJoinSuccess}
+            onOpenGroup={handleInviteOpenGroup}
+            onClose={handleInviteClose}
+          />
+        </Suspense>
       )}
-
 
       {/* Onboarding Modal for New Sessions */}
       {showOnboarding && (
-        <OnboardingModal
-          onSelectPersonal={handleSelectOnboardingPersonal}
-          onSelectGroup={handleSelectOnboardingGroup}
-          onClose={() => {
-            localStorage.setItem("budget_buddy_onboarding_done", "true");
-            setShowOnboarding(false);
-          }}
-        />
+        <Suspense fallback={null}>
+          <OnboardingModal
+            onSelectPersonal={handleSelectOnboardingPersonal}
+            onSelectGroup={handleSelectOnboardingGroup}
+            onClose={() => {
+              localStorage.setItem("budget_buddy_onboarding_done", "true");
+              setShowOnboarding(false);
+            }}
+          />
+        </Suspense>
       )}
     </>
   );

@@ -341,7 +341,7 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
                   </div>
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <div className="responsive-grid-2" style={{ gap: "10px" }}>
                   <div>
                     <label style={{ fontSize: "0.78rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
                       WhatsApp / Phone (Optional)

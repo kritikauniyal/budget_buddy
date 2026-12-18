@@ -17,7 +17,7 @@ export default function OnboardingModal({ onSelectPersonal, onSelectGroup, onClo
           How would you like to get started today? Choose your primary focus below (you can use both anytime).
         </p>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", textAlign: "left", marginBottom: "20px" }}>
+        <div className="responsive-grid-2" style={{ textAlign: "left", marginBottom: "20px" }}>
           {/* Card 1: Personal Expense Tracking */}
           <div
             onClick={onSelectPersonal}

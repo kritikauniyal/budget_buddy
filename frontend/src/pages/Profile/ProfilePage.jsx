@@ -267,7 +267,7 @@ export default function ProfilePage() {
               </div>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+            <div className="responsive-grid-2">
               <div className="form-group">
                 <label>Default Currency</label>
                 <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
@@ -511,7 +511,7 @@ export default function ProfilePage() {
                       }}
                     >
                       <span>{item.q}</span>
-                      {isOpen ? <ChevronUp size={18} color="#7557E8" /> : <ChevronDown size={18} color="#94a3b8" />}
+                      {isOpen ? <ChevronUp size={18} color="#4F46E5" /> : <ChevronDown size={18} color="#94A3B8" />}
                     </button>
                     {isOpen && (
                       <div style={{ padding: "0 16px 14px", fontSize: "0.86rem", color: "#64748b", lineHeight: 1.5 }}>

@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { PieChart, AlertTriangle, AlertOctagon, CheckCircle2, Edit3, X } from "lucide-react";
 import api from "../../services/api";
 import { showError, showSuccess } from "../../utils/swal";
+import { CategoryIcon } from "../../utils/icons";
+import PageSkeleton from "../../components/common/LoadingSkeleton";
 
 export default function BudgetsPage() {
   const [budgetData, setBudgetData] = useState(null);
@@ -47,7 +49,7 @@ export default function BudgetsPage() {
   };
 
   if (loading && !budgetData) {
-    return <div className="page-loading">Loading monthly budget data...</div>;
+    return <PageSkeleton cards={2} />;
   }
 
   const utilization = budgetData?.utilization_percentage || 0;
@@ -126,7 +128,7 @@ export default function BudgetsPage() {
       </div>
 
       {/* CATEGORY BREAKDOWNS */}
-      <h3 style={{ fontSize: "16px", margin: "24px 0 16px", color: "#191b35" }}>
+      <h3 style={{ fontSize: "16px", margin: "24px 0 16px", color: "var(--text-main)" }}>
         Category-Wise Spending Limits
       </h3>
 
@@ -140,7 +142,9 @@ export default function BudgetsPage() {
             <div className="category-budget-card" key={cat.category_id}>
               <div className="cat-card-top">
                 <div className="cat-icon-title">
-                  <span className="cat-bubble">{cat.category_icon}</span>
+                  <span className="cat-bubble" style={{ background: "#EEF2FF", color: "#4F46E5" }}>
+                    <CategoryIcon name={cat.category_name} size={17} />
+                  </span>
                   <div>
                     <strong>{cat.category_name}</strong>
                     <span>Limit: ₹{cat.budgeted_amount.toLocaleString("en-IN")}</span>

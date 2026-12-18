@@ -17,6 +17,7 @@ import GroupDetailView from "./GroupDetailView";
 import CreateGroupModal from "./CreateGroupModal";
 import InvitationsModal from "./InvitationsModal";
 import { getGroupVisuals } from "../../utils/icons";
+import PageSkeleton from "../../components/common/LoadingSkeleton";
 
 export default function GroupsPage({
   currentUser,
@@ -201,9 +202,9 @@ export default function GroupsPage({
               style={{
                 padding: "6px 14px",
                 borderRadius: "20px",
-                border: filter === tab.id ? "2px solid #7557E8" : "1px solid #e2e8f0",
-                background: filter === tab.id ? "rgba(117, 87, 232, 0.1)" : "#ffffff",
-                color: filter === tab.id ? "#7557E8" : "#64748b",
+                border: filter === tab.id ? "2px solid #4F46E5" : "1px solid #E2E8F0",
+                background: filter === tab.id ? "#EEF2FF" : "var(--bg-surface, #ffffff)",
+                color: filter === tab.id ? "#4F46E5" : "#64748B",
                 fontWeight: filter === tab.id ? 700 : 500,
                 fontSize: "0.82rem",
                 cursor: "pointer",
@@ -218,12 +219,7 @@ export default function GroupsPage({
 
       {/* Groups List */}
       {loading ? (
-        <div style={{ textAlign: "center", padding: "60px 20px", color: "#64748B" }}>
-          <div style={{ width: "48px", height: "48px", borderRadius: "14px", background: "#EEF2FF", color: "#4F46E5", display: "grid", placeItems: "center", margin: "0 auto 12px" }}>
-            <Users size={24} />
-          </div>
-          <h3>Loading your groups...</h3>
-        </div>
+        <PageSkeleton cards={3} />
       ) : filteredGroups.length > 0 ? (
         <div className="groups-card-grid">
           {filteredGroups.map((g) => {

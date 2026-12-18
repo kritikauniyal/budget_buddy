@@ -132,7 +132,7 @@ export default function ReportsPage() {
               <PiggyBank size={20} />
             </div>
           </div>
-          <h2 style={{ color: (summary.net_savings || 0) >= 0 ? "#191b35" : "#dc2626" }}>
+          <h2 className="tabular-nums" style={{ color: (summary.net_savings || 0) >= 0 ? "var(--text-main)" : "#DC2626" }}>
             ₹{(summary.net_savings || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
           </h2>
           <div className="stat-footer">

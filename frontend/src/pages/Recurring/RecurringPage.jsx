@@ -288,7 +288,7 @@ export default function RecurringPage() {
                   />
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                <div className="responsive-grid-2">
                   <div className="form-group">
                     <label>Amount (₹) *</label>
                     <input
@@ -315,7 +315,7 @@ export default function RecurringPage() {
                   </div>
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                <div className="responsive-grid-2">
                   <div className="form-group">
                     <label>Category</label>
                     <select

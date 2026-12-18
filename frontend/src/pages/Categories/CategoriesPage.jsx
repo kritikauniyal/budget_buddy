@@ -90,7 +90,7 @@ export default function CategoriesPage() {
         </button>
       </div>
 
-      <h3 style={{ fontSize: "16px", marginBottom: "14px", color: "#191b35" }}>
+      <h3 style={{ fontSize: "16px", marginBottom: "14px", color: "var(--text-main)" }}>
         Expense Categories ({expenseCats.length})
       </h3>
       <div className="categories-grid" style={{ marginBottom: "32px" }}>
@@ -116,7 +116,7 @@ export default function CategoriesPage() {
         ))}
       </div>
 
-      <h3 style={{ fontSize: "16px", marginBottom: "14px", color: "#191b35" }}>
+      <h3 style={{ fontSize: "16px", marginBottom: "14px", color: "var(--text-main)" }}>
         Income Categories ({incomeCats.length})
       </h3>
       <div className="categories-grid">

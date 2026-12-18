@@ -288,7 +288,7 @@ export default function GroupInboxPage() {
                         </span>
                       </td>
                       <td>{item.payment_method}</td>
-                      <td className="amount" style={{ color: "#191b35", fontWeight: "700" }}>
+                      <td className="amount tabular-nums" style={{ color: "var(--text-main)", fontWeight: "700" }}>
                         ₹{item.amount.toLocaleString("en-IN")}
                       </td>
                       <td style={{ fontSize: "12px", color: "#646b7b" }}>{item.created_at}</td>

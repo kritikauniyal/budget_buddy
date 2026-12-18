@@ -227,11 +227,18 @@ export default function GroupDetailView({
 
   if (loading) {
     return (
-      <div style={{ textAlign: "center", padding: "60px 20px" }}>
-        <div className="auth-brand-icon spin-icon" style={{ margin: "0 auto 16px" }}>
-          <Users size={26} />
+      <div className="module-page">
+        <div style={{ display: "grid", gap: "16px" }}>
+          <div className="skeleton-panel">
+            <div className="skeleton-line title" />
+            <div className="skeleton-line subtitle" />
+          </div>
+          <div className="skeleton-cards-grid">
+            <div className="skeleton-card"><div className="skeleton-line short" /><div className="skeleton-line amount" /></div>
+            <div className="skeleton-card"><div className="skeleton-line short" /><div className="skeleton-line amount" /></div>
+            <div className="skeleton-card"><div className="skeleton-line short" /><div className="skeleton-line amount" /></div>
+          </div>
         </div>
-        <h3>Loading Group Details...</h3>
       </div>
     );
   }
@@ -512,7 +519,7 @@ export default function GroupDetailView({
                       paddingAngle={4}
                     >
                       {dashboard.category_breakdown.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={entry.color || "#7557E8"} />
+                        <Cell key={`cell-${index}`} fill={entry.color || "#4F46E5"} />
                       ))}
                     </Pie>
                     <Tooltip formatter={(value) => `₹${value.toLocaleString()}`} />
@@ -522,7 +529,7 @@ export default function GroupDetailView({
               <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", justifyContent: "center", marginTop: "10px" }}>
                 {dashboard.category_breakdown.map((c, i) => (
                   <div key={i} style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.8rem" }}>
-                    <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: c.color || "#7557E8" }} />
+                    <span style={{ width: "10px", height: "10px", borderRadius: "50%", background: c.color || "#4F46E5" }} />
                     <span>{c.name}: <strong>₹{c.value.toLocaleString()}</strong></span>
                   </div>
                 ))}
@@ -577,7 +584,7 @@ export default function GroupDetailView({
               <button
                 type="button"
                 onClick={() => setActiveTab("expenses")}
-                style={{ background: "none", border: "none", color: "#7557E8", fontWeight: 600, fontSize: "0.85rem", cursor: "pointer" }}
+                style={{ background: "none", border: "none", color: "#4F46E5", fontWeight: 600, fontSize: "0.85rem", cursor: "pointer" }}
               >
                 View all ({expenses.length}) →
               </button>
@@ -696,7 +703,7 @@ export default function GroupDetailView({
 
                       <div className="group-inbox-sub-row">
                         <span>
-                          Paid by <strong style={{ color: isPayer ? "#7557E8" : "inherit" }}>{isPayer ? "You" : e.payer_name}</strong> • {e.expense_date}
+                          Paid by <strong style={{ color: isPayer ? "#4F46E5" : "inherit" }}>{isPayer ? "You" : e.payer_name}</strong> • {e.expense_date}
                         </span>
 
                         <span
@@ -852,7 +859,7 @@ export default function GroupDetailView({
                       <div style={{ fontSize: "0.95rem" }}>
                         <strong>{debt.from_user_name}</strong> owes <strong>{debt.to_user_name}</strong>
                       </div>
-                      <div style={{ fontSize: "1.2rem", fontWeight: 700, color: "#7557E8", marginTop: "4px" }}>
+                      <div style={{ fontSize: "1.2rem", fontWeight: 700, color: "#4F46E5", marginTop: "4px" }}>
                         ₹{debt.amount.toLocaleString()}
                       </div>
                     </div>
@@ -934,7 +941,7 @@ export default function GroupDetailView({
                     {mb.settlements_received > 0 && (
                       <div className="liability-item">
                         <span className="liability-label">Settled Recv</span>
-                        <strong className="liability-value" style={{ color: "#7557E8" }}>₹{mb.settlements_received.toLocaleString()}</strong>
+                        <strong className="liability-value" style={{ color: "#4F46E5" }}>₹{mb.settlements_received.toLocaleString()}</strong>
                       </div>
                     )}
                   </div>
@@ -1332,7 +1339,7 @@ export default function GroupDetailView({
           {/* Settlements Activity */}
           <div style={{ background: "#ffffff", padding: "20px", borderRadius: "16px", boxShadow: "0 4px 20px rgba(0, 0, 0, 0.04)" }}>
             <h3 style={{ margin: "0 0 14px", fontSize: "1.05rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "8px" }}>
-              <Wallet size={18} color="#7557E8" />
+              <Wallet size={18} color="#4F46E5" />
               Settlement Records ({settlements.length})
             </h3>
             {settlements.length === 0 ? (
@@ -1408,7 +1415,7 @@ export default function GroupDetailView({
                       <div style={{ fontWeight: 700, color: "#ef4444", fontSize: "0.95rem" }}>
                         ₹{exp.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                       </div>
-                      <div style={{ fontSize: "0.75rem", color: "#7557E8", textTransform: "capitalize" }}>
+                      <div style={{ fontSize: "0.75rem", color: "#4F46E5", textTransform: "capitalize" }}>
                         {exp.split_type} split
                       </div>
                     </div>
@@ -1427,13 +1434,13 @@ export default function GroupDetailView({
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "14px" }}>
             <div style={{ background: "#ffffff", padding: "16px 18px", borderRadius: "14px", border: "1px solid #e2e8f0" }}>
               <div style={{ fontSize: "0.8rem", color: "#64748b", textTransform: "uppercase", fontWeight: 600 }}>Total Group Spending</div>
-              <h2 style={{ fontSize: "1.6rem", fontWeight: 800, color: "#191b35", margin: "6px 0 0" }}>
+              <h2 style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--text-main)", margin: "6px 0 0" }}>
                 ₹{dashboard.total_expenses.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
               </h2>
             </div>
             <div style={{ background: "#ffffff", padding: "16px 18px", borderRadius: "14px", border: "1px solid #e2e8f0" }}>
               <div style={{ fontSize: "0.8rem", color: "#64748b", textTransform: "uppercase", fontWeight: 600 }}>This Month</div>
-              <h2 style={{ fontSize: "1.6rem", fontWeight: 800, color: "#7557E8", margin: "6px 0 0" }}>
+              <h2 style={{ fontSize: "1.6rem", fontWeight: 800, color: "#4F46E5", margin: "6px 0 0" }}>
                 ₹{dashboard.this_month_expenses.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
               </h2>
             </div>
@@ -1464,7 +1471,7 @@ export default function GroupDetailView({
                       paddingAngle={3}
                     >
                       {dashboard.category_breakdown.map((entry, index) => (
-                        <Cell key={`rep-cell-${index}`} fill={entry.color || "#7557E8"} />
+                        <Cell key={`rep-cell-${index}`} fill={entry.color || "#4F46E5"} />
                       ))}
                     </Pie>
                     <Tooltip formatter={(val) => `₹${Number(val).toLocaleString()}`} />
@@ -1474,7 +1481,7 @@ export default function GroupDetailView({
               <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "center", marginTop: "10px" }}>
                 {dashboard.category_breakdown.map((c, i) => (
                   <div key={i} style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "0.78rem" }}>
-                    <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: c.color || "#7557E8" }} />
+                    <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: c.color || "#4F46E5" }} />
                     <span>{c.name}: <strong>₹{c.value.toLocaleString()}</strong></span>
                   </div>
                 ))}
@@ -1612,7 +1619,7 @@ export default function GroupDetailView({
           <div className="modal-card receipt-view-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <FileText size={20} color="#7557E8" />
+                <FileText size={20} color="#4F46E5" />
                 <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 700 }}>Payment Receipt Proof</h3>
               </div>
               <button

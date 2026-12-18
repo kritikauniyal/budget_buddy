@@ -2,8 +2,9 @@ import React, { useState, useEffect } from "react";
 import { Download, FileText, Calendar, TrendingUp, TrendingDown, PiggyBank, BarChart3 } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import api from "../../services/api";
+import { CategoryIcon } from "../../utils/icons";
 
-const CHART_COLORS = ["#7557E8", "#22B8A0", "#F4AE50", "#5794EA", "#E58DAA", "#A855F7", "#64748B", "#ef4444"];
+const CHART_COLORS = ["#4F46E5", "#0D9488", "#172554", "#3B82F6", "#F59E0B", "#EC4899", "#64748B", "#DC2626"];
 
 export default function ReportsPage() {
   const [period, setPeriod] = useState("this_month");
@@ -177,15 +178,17 @@ export default function ReportsPage() {
         <div className="mobile-tx-feed">
           {categories.length === 0 ? (
             <div className="empty-tx-mobile">
-              <div className="empty-tx-icon">📊</div>
+              <div className="empty-tx-icon">
+                <BarChart3 size={24} />
+              </div>
               <h5>{loading ? "Calculating report metrics..." : "No categorical expenditures"}</h5>
               <p>No categorical expenditures found for this period.</p>
             </div>
           ) : (
             categories.map((cat) => (
               <div className="mobile-tx-card" key={`mob-rep-${cat.category}`}>
-                <div className="mobile-tx-avatar" style={{ backgroundColor: "#fef2f2" }}>
-                  <span className="mobile-tx-icon">🏷️</span>
+                <div className="mobile-tx-avatar" style={{ backgroundColor: "#EEF2FF", color: "#4F46E5" }}>
+                  <CategoryIcon name={cat.category} size={17} />
                 </div>
 
                 <div className="mobile-tx-info" style={{ flex: 1 }}>

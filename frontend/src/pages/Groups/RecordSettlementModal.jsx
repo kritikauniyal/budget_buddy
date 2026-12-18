@@ -119,7 +119,7 @@ export default function RecordSettlementModal({
                 </select>
               </div>
 
-              <div style={{ padding: "0 10px", color: "#7557E8", display: "grid", placeItems: "center" }}>
+              <div style={{ padding: "0 10px", color: "#4F46E5", display: "grid", placeItems: "center" }}>
                 <ArrowRight size={22} />
               </div>
 

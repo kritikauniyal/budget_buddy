@@ -4,8 +4,12 @@ import hashlib
 import hmac
 import base64
 import json
+import secrets
 from typing import Optional
+from fastapi import Request, Response
 from app.config import settings
+
+GUEST_COOKIE_NAME = "bb_guest_session"
 
 # Attempt import of bcrypt and pyjwt, with standard-library fallback for maximum resilience
 try:
@@ -106,4 +110,49 @@ def decode_access_token(token: str) -> Optional[dict]:
             return payload
     except Exception:
         return None
+
+
+def hash_token(raw_token: str) -> str:
+    """SHA-256 hex digest for storing session/recovery tokens securely."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def generate_secure_token(nbytes: int = 32) -> str:
+    """Generate a cryptographically random URL-safe token."""
+    return secrets.token_urlsafe(nbytes)
+
+
+def is_https_request(request: Request) -> bool:
+    """Detect HTTPS directly or behind reverse proxy (e.g. Render)."""
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or proto == "https"
+
+
+def set_guest_session_cookie(
+    response: Response,
+    request: Request,
+    raw_session_token: str,
+    max_age: int = 30 * 24 * 3600
+) -> None:
+    """Set an HTTP-only persistent cookie for guest session access."""
+    response.set_cookie(
+        key=GUEST_COOKIE_NAME,
+        value=raw_session_token,
+        max_age=max_age,
+        httponly=True,
+        secure=is_https_request(request),
+        samesite="lax",
+        path="/",
+    )
+
+
+def clear_guest_session_cookie(response: Response, request: Request) -> None:
+    """Clear the guest session cookie."""
+    response.delete_cookie(
+        key=GUEST_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=is_https_request(request),
+        samesite="lax",
+    )
 

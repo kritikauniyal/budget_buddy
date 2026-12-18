@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Plus, Tags, Trash2, X } from "lucide-react";
 import api from "../../services/api";
 import { confirmDelete, showError, showSuccess } from "../../utils/swal";
+import { CategoryIcon } from "../../utils/icons";
 
 export default function CategoriesPage() {
   const [categories, setCategories] = useState([]);
@@ -11,8 +12,8 @@ export default function CategoriesPage() {
 
   const [formData, setFormData] = useState({
     name: "",
-    icon: "🏷️",
-    color: "#7557E8",
+    icon: "tag",
+    color: "#4F46E5",
     type: "expense",
   });
 
@@ -42,8 +43,8 @@ export default function CategoriesPage() {
       setShowModal(false);
       setFormData({
         name: "",
-        icon: "🏷️",
-        color: "#7557E8",
+        icon: "tag",
+        color: "#4F46E5",
         type: "expense",
       });
       await loadCategories();
@@ -96,8 +97,8 @@ export default function CategoriesPage() {
         {expenseCats.map((cat) => (
           <div className="category-tag-card" key={cat.id}>
             <div className="cat-tag-header">
-              <span className="cat-bubble" style={{ background: `${cat.color}20`, color: cat.color }}>
-                {cat.icon}
+              <span className="cat-bubble" style={{ background: `${cat.color || "#4F46E5"}18`, color: cat.color || "#4F46E5" }}>
+                <CategoryIcon name={cat.name} size={18} />
               </span>
               <button
                 className="delete-cat-btn"
@@ -122,8 +123,8 @@ export default function CategoriesPage() {
         {incomeCats.map((cat) => (
           <div className="category-tag-card" key={cat.id}>
             <div className="cat-tag-header">
-              <span className="cat-bubble" style={{ background: `${cat.color}20`, color: cat.color }}>
-                {cat.icon}
+              <span className="cat-bubble" style={{ background: `${cat.color || "#4F46E5"}18`, color: cat.color || "#4F46E5" }}>
+                <CategoryIcon name={cat.name} size={18} />
               </span>
               <button
                 className="delete-cat-btn"
@@ -170,15 +171,6 @@ export default function CategoriesPage() {
                 placeholder="e.g. Subscriptions, Pet Care"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              />
-
-              <label>Icon Emoji</label>
-              <input
-                required
-                maxLength={4}
-                placeholder="e.g. 🐶, 🍿, 🚗"
-                value={formData.icon}
-                onChange={(e) => setFormData({ ...formData, icon: e.target.value })}
               />
 
               <label>Accent Color</label>

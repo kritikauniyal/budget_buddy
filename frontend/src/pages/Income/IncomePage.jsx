@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Plus, Search, Trash2, Edit2, TrendingUp, X } from "lucide-react";
 import api from "../../services/api";
 import { confirmDelete, showError, showSuccess } from "../../utils/swal";
+import { CategoryIcon } from "../../utils/icons";
 
 export default function IncomePage() {
   const [incomes, setIncomes] = useState([]);
@@ -154,7 +155,9 @@ export default function IncomePage() {
         <div className="mobile-tx-feed" style={{ marginTop: "14px" }}>
           {incomes.length === 0 ? (
             <div className="empty-tx-mobile">
-              <div className="empty-tx-icon">💰</div>
+              <div className="empty-tx-icon">
+                <TrendingUp size={24} />
+              </div>
               <h5>{loading ? "Loading income records..." : "No income records found"}</h5>
               <p>Tap below to record an income stream.</p>
               <button type="button" className="empty-add-btn" onClick={openAddModal}>
@@ -164,8 +167,8 @@ export default function IncomePage() {
           ) : (
             incomes.map((inc) => (
               <div className="mobile-tx-card" key={`mob-inc-${inc.id}`}>
-                <div className="mobile-tx-avatar" style={{ backgroundColor: "#ecfdf5" }}>
-                  <span className="mobile-tx-icon">{inc.category_icon || "💰"}</span>
+                <div className="mobile-tx-avatar" style={{ backgroundColor: "#ECFDF5", color: "#0D9488" }}>
+                  <CategoryIcon name={inc.category_name || "Salary"} size={17} />
                 </div>
                 <div className="mobile-tx-info">
                   <strong className="mobile-tx-title">{inc.description || inc.category_name}</strong>
@@ -230,17 +233,19 @@ export default function IncomePage() {
                     <tr key={inc.id}>
                       <td>
                         <div className="transaction-name">
-                          <span className="transaction-emoji">{inc.category_icon}</span>
+                          <span className="tx-table-icon" style={{ backgroundColor: "#ECFDF5", color: "#0D9488" }}>
+                            <CategoryIcon name={inc.category_name || "Salary"} size={15} />
+                          </span>
                           <strong>{inc.description || inc.category_name}</strong>
                         </div>
                       </td>
                       <td>
-                        <span className="payment-badge" style={{ background: "#e8f8ef", color: "#16844b" }}>
+                        <span className="payment-badge" style={{ background: "#ECFDF5", color: "#0D9488" }}>
                           {inc.category_name}
                         </span>
                       </td>
                       <td>{inc.transaction_date}</td>
-                      <td className="amount" style={{ color: "#16844b", fontWeight: "700" }}>
+                      <td className="amount tabular-nums" style={{ color: "#0D9488", fontWeight: "700" }}>
                         +₹{inc.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                       </td>
                       <td>

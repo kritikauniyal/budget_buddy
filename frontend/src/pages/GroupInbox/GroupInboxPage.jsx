@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { Plus, Check, X, Users, AlertCircle, Clock, CheckCircle2, XCircle } from "lucide-react";
+import { Plus, Check, X, Users, AlertCircle, Clock, CheckCircle2, XCircle, Inbox } from "lucide-react";
 import api from "../../services/api";
 import { confirmAction, confirmDelete, showError, showSuccess } from "../../utils/swal";
+import { CategoryIcon, GroupTypeIcon } from "../../utils/icons";
 
 export default function GroupInboxPage() {
   const [items, setItems] = useState([]);
@@ -118,16 +119,6 @@ export default function GroupInboxPage() {
 
   const pendingCount = items.filter((i) => i.status === "pending").length;
 
-  const getGroupIcon = (type) => {
-    switch (type) {
-      case "Trip": return "✈️";
-      case "Roommates": return "🏠";
-      case "Family": return "👨‍👩‍👧‍👦";
-      case "Office": return "💼";
-      default: return "👥";
-    }
-  };
-
   return (
     <div className="module-page">
       <div className="welcome-section" style={{ flexWrap: "wrap", gap: "16px" }}>
@@ -181,7 +172,9 @@ export default function GroupInboxPage() {
         <div className="mobile-tx-feed">
           {items.length === 0 ? (
             <div className="empty-tx-mobile">
-              <div className="empty-tx-icon">📥</div>
+              <div className="empty-tx-icon">
+                <Inbox size={24} />
+              </div>
               <h5>{loading ? "Loading inbox..." : "No inbox records found"}</h5>
               <p>Submitted shared expenses from group members will appear here for review.</p>
               <button
@@ -195,8 +188,8 @@ export default function GroupInboxPage() {
           ) : (
             items.map((item) => (
               <div className="mobile-tx-card" key={`mob-inbox-${item.id}`}>
-                <div className="mobile-tx-avatar" style={{ backgroundColor: "#f3e8ff" }}>
-                  <span className="mobile-tx-icon">{item.category_icon || "👥"}</span>
+                <div className="mobile-tx-avatar" style={{ backgroundColor: "#EEF2FF", color: "#4F46E5" }}>
+                  <CategoryIcon name={item.category_name || item.title} size={17} />
                 </div>
 
                 <div className="mobile-tx-info">
@@ -285,13 +278,13 @@ export default function GroupInboxPage() {
                       </td>
                       <td>
                         <span className="group-badge">
-                          <span>{getGroupIcon(item.group_type)}</span>
+                          <GroupTypeIcon type={item.group_type} size={14} />
                           <span>{item.group_name || "General Group"}</span>
                         </span>
                       </td>
                       <td>
-                        <span className="payment-badge">
-                          {item.category_icon} {item.category_name}
+                        <span className="payment-badge" style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                          <CategoryIcon name={item.category_name} size={13} /> {item.category_name}
                         </span>
                       </td>
                       <td>{item.payment_method}</td>
@@ -354,7 +347,7 @@ export default function GroupInboxPage() {
           <div className="modal-card" style={{ maxWidth: "480px" }}>
             <div className="modal-header">
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <div className="modal-icon-badge" style={{ background: "rgba(117, 87, 232, 0.12)", color: "#7557E8" }}>
+                <div className="modal-icon-badge" style={{ background: "#EEF2FF", color: "#4F46E5" }}>
                   <Users size={22} />
                 </div>
                 <div>

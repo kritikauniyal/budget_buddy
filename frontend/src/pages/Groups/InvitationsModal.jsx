@@ -63,7 +63,7 @@ export default function InvitationsModal({ onClose, onInvitationAccepted }) {
       <div className="modal-card" style={{ maxWidth: "560px" }}>
         <div className="modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <div className="modal-icon-badge" style={{ background: "rgba(117, 87, 232, 0.12)", color: "#7557E8" }}>
+            <div className="modal-icon-badge" style={{ background: "#EEF2FF", color: "#4F46E5" }}>
               <Mail size={22} />
             </div>
             <div>
@@ -111,8 +111,8 @@ export default function InvitationsModal({ onClose, onInvitationAccepted }) {
                       width: "42px",
                       height: "42px",
                       borderRadius: "10px",
-                      background: "rgba(117, 87, 232, 0.15)",
-                      color: "#7557E8",
+                      background: "#EEF2FF",
+                      color: "#4F46E5",
                       display: "grid",
                       placeItems: "center"
                     }}>

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Plus, Search, Trash2, Edit2, Receipt, X } from "lucide-react";
 import api from "../../services/api";
 import { confirmDelete, showError, showSuccess } from "../../utils/swal";
+import { CategoryIcon } from "../../utils/icons";
 
 export default function ExpensesPage() {
   const [expenses, setExpenses] = useState([]);
@@ -202,7 +203,9 @@ export default function ExpensesPage() {
         <div className="mobile-tx-feed" style={{ marginTop: "14px" }}>
           {expenses.length === 0 ? (
             <div className="empty-tx-mobile">
-              <div className="empty-tx-icon">🧾</div>
+              <div className="empty-tx-icon">
+                <Receipt size={24} />
+              </div>
               <h5>{loading ? "Loading expenses..." : "No expenses found"}</h5>
               <p>Tap below to record an expense.</p>
               <button type="button" className="empty-add-btn" onClick={openAddModal}>
@@ -212,8 +215,8 @@ export default function ExpensesPage() {
           ) : (
             expenses.map((exp) => (
               <div className="mobile-tx-card" key={exp.id}>
-                <div className="mobile-tx-avatar" style={{ backgroundColor: "#fef2f2" }}>
-                  <span className="mobile-tx-icon">{exp.category_icon || "💳"}</span>
+                <div className="mobile-tx-avatar" style={{ backgroundColor: "#EEF2FF", color: "#4F46E5" }}>
+                  <CategoryIcon name={exp.category_name || exp.description} size={17} />
                 </div>
                 <div className="mobile-tx-info">
                   <strong className="mobile-tx-title">{exp.description}</strong>
@@ -285,7 +288,9 @@ export default function ExpensesPage() {
                     <tr key={exp.id}>
                       <td>
                         <div className="transaction-name">
-                          <span className="transaction-emoji">{exp.category_icon}</span>
+                          <span className="tx-table-icon" style={{ backgroundColor: "#EEF2FF", color: "#4F46E5" }}>
+                            <CategoryIcon name={exp.category_name || exp.description} size={15} />
+                          </span>
                           <strong>{exp.description}</strong>
                         </div>
                       </td>
@@ -296,11 +301,11 @@ export default function ExpensesPage() {
                       </td>
                       <td>{exp.transaction_date}</td>
                       <td>
-                        <span className="payment-badge" style={{ background: "#ede7f6", color: "#673ab7" }}>
+                        <span className="payment-badge" style={{ background: "#EEF2FF", color: "#4F46E5" }}>
                           {exp.payment_method}
                         </span>
                       </td>
-                      <td className="amount" style={{ color: "#d32f2f", fontWeight: "700" }}>
+                      <td className="amount tabular-nums" style={{ color: "#DC2626", fontWeight: "700" }}>
                         -₹{exp.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                       </td>
                       <td>

@@ -1,22 +1,13 @@
 import React from "react";
-import { Wallet, Users, ArrowRight, CheckCircle2, Sparkles, X } from "lucide-react";
+import { Wallet, Users, ArrowRight } from "lucide-react";
+import BudgetBuddyLogo from "../common/BudgetBuddyLogo";
 
 export default function OnboardingModal({ onSelectPersonal, onSelectGroup, onClose }) {
   return (
     <div className="modal-backdrop">
       <div className="modal-card" style={{ maxWidth: "650px", textAlign: "center", padding: "30px 24px" }}>
-        <div style={{
-          width: "56px",
-          height: "56px",
-          borderRadius: "16px",
-          background: "linear-gradient(135deg, #7557E8, #22B8A0)",
-          color: "#fff",
-          display: "grid",
-          placeItems: "center",
-          margin: "0 auto 14px",
-          boxShadow: "0 8px 20px rgba(117, 87, 232, 0.25)"
-        }}>
-          <Sparkles size={28} />
+        <div style={{ display: "flex", justifyContent: "center", marginBottom: "14px" }}>
+          <BudgetBuddyLogo variant="icon" size={48} theme="light" />
         </div>
 
         <h2 style={{ margin: "0 0 6px", fontSize: "1.45rem", fontWeight: 700 }}>
@@ -42,8 +33,8 @@ export default function OnboardingModal({ onSelectPersonal, onSelectGroup, onClo
               justifyContent: "space-between"
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = "#22B8A0";
-              e.currentTarget.style.background = "rgba(34, 184, 160, 0.04)";
+              e.currentTarget.style.borderColor = "#0D9488";
+              e.currentTarget.style.background = "rgba(13, 148, 136, 0.04)";
               e.currentTarget.style.transform = "translateY(-2px)";
             }}
             onMouseLeave={(e) => {
@@ -94,8 +85,8 @@ export default function OnboardingModal({ onSelectPersonal, onSelectGroup, onClo
               justifyContent: "space-between"
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = "#7557E8";
-              e.currentTarget.style.background = "rgba(117, 87, 232, 0.04)";
+              e.currentTarget.style.borderColor = "#4F46E5";
+              e.currentTarget.style.background = "rgba(79, 70, 229, 0.04)";
               e.currentTarget.style.transform = "translateY(-2px)";
             }}
             onMouseLeave={(e) => {
@@ -109,8 +100,8 @@ export default function OnboardingModal({ onSelectPersonal, onSelectGroup, onClo
                 width: "44px",
                 height: "44px",
                 borderRadius: "12px",
-                background: "rgba(117, 87, 232, 0.15)",
-                color: "#7557E8",
+                background: "#EEF2FF",
+                color: "#4F46E5",
                 display: "grid",
                 placeItems: "center",
                 marginBottom: "12px"
@@ -125,7 +116,7 @@ export default function OnboardingModal({ onSelectPersonal, onSelectGroup, onClo
               </p>
             </div>
 
-            <div style={{ marginTop: "16px", display: "flex", alignItems: "center", gap: "6px", color: "#7557E8", fontWeight: 600, fontSize: "0.85rem" }}>
+            <div style={{ marginTop: "16px", display: "flex", alignItems: "center", gap: "6px", color: "#4F46E5", fontWeight: 600, fontSize: "0.85rem" }}>
               <span>Start Group Expense</span>
               <ArrowRight size={15} />
             </div>

@@ -11,6 +11,7 @@ import {
   ArrowRight,
   X
 } from "lucide-react";
+import { CategoryIcon } from "../../utils/icons";
 import api from "../../services/api";
 import { confirmDelete, showError, showSuccess } from "../../utils/swal";
 
@@ -170,9 +171,11 @@ export default function RecurringPage() {
           </div>
         ) : recurringList.length === 0 ? (
           <div style={{ padding: "40px 20px", textAlign: "center" }}>
-            <div style={{ fontSize: "36px", marginBottom: "8px" }}>📅</div>
+            <div className="empty-tx-icon" style={{ margin: "0 auto 12px" }}>
+              <Calendar size={24} />
+            </div>
             <h4>No recurring bills scheduled</h4>
-            <p style={{ color: "#64748b", maxWidth: "400px", margin: "4px auto 16px", fontSize: "0.88rem" }}>
+            <p style={{ color: "#64748B", maxWidth: "400px", margin: "4px auto 16px", fontSize: "0.88rem" }}>
               Keep track of recurring rent, broadband, streaming subscriptions, and utility bills easily.
             </p>
             <button className="primary-button" onClick={() => setShowModal(true)} style={{ margin: "0 auto" }}>
@@ -183,21 +186,21 @@ export default function RecurringPage() {
           <div className="mobile-tx-feed">
             {recurringList.map((item) => (
               <div className="mobile-tx-card" key={item.id} style={{ alignItems: "center" }}>
-                <div className="mobile-tx-avatar" style={{ backgroundColor: "#eff6ff" }}>
-                  <Repeat size={20} color="#4f46e5" />
+                <div className="mobile-tx-avatar" style={{ backgroundColor: "#EEF2FF", color: "#4F46E5" }}>
+                  <CategoryIcon name={item.category_name || item.title} size={18} />
                 </div>
 
                 <div className="mobile-tx-info" style={{ flex: 1 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <strong className="mobile-tx-title">{item.title}</strong>
-                    <span className="mobile-tx-amount expense">
+                    <span className="mobile-tx-amount expense tabular-nums">
                       ₹{item.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                     </span>
                   </div>
 
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "4px", flexWrap: "wrap", gap: "6px" }}>
-                    <div style={{ fontSize: "0.78rem", color: "#64748b" }}>
-                      <span style={{ textTransform: "capitalize", fontWeight: 600, color: "#7557E8" }}>{item.frequency}</span> • Category: {item.category_name} • Due: {item.next_due_date}
+                    <div style={{ fontSize: "0.78rem", color: "#64748B" }}>
+                      <span style={{ textTransform: "capitalize", fontWeight: 600, color: "#4F46E5" }}>{item.frequency}</span> • Category: {item.category_name} • Due: {item.next_due_date}
                     </div>
 
                     <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
@@ -250,7 +253,7 @@ export default function RecurringPage() {
           <div className="modal-card" style={{ maxWidth: "480px" }}>
             <div className="modal-header">
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <div className="modal-icon-badge" style={{ background: "rgba(117, 87, 232, 0.12)", color: "#7557E8" }}>
+                <div className="modal-icon-badge" style={{ background: "#EEF2FF", color: "#4F46E5" }}>
                   <Repeat size={22} />
                 </div>
                 <div>

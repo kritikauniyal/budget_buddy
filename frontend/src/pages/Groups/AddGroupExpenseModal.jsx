@@ -13,25 +13,25 @@ import {
   UploadCloud,
   FileText,
   Image as ImageIcon,
-  Trash2,
-  Sparkles
+  Trash2
 } from "lucide-react";
 import api from "../../services/api";
+import { CategoryIcon } from "../../utils/icons";
 
 const EXPENSE_CATEGORIES = [
-  { name: "Food", icon: "🍔", color: "#7557E8" },
-  { name: "Grocery", icon: "🛒", color: "#10b981" },
-  { name: "Rent", icon: "🏠", color: "#3b82f6" },
-  { name: "Electricity", icon: "⚡", color: "#f59e0b" },
-  { name: "Water", icon: "💧", color: "#06b6d4" },
-  { name: "Internet", icon: "🌐", color: "#8b5cf6" },
-  { name: "Transportation", icon: "🚗", color: "#ec4899" },
-  { name: "Shopping", icon: "🛍️", color: "#E58DAA" },
-  { name: "Entertainment", icon: "🎟️", color: "#A855F7" },
-  { name: "Travel", icon: "✈️", color: "#F4AE50" },
-  { name: "Medical", icon: "🏥", color: "#ef4444" },
-  { name: "Education", icon: "📚", color: "#6366f1" },
-  { name: "Other", icon: "📋", color: "#64748B" },
+  { name: "Food", color: "#4F46E5" },
+  { name: "Grocery", color: "#0D9488" },
+  { name: "Rent", color: "#1D4ED8" },
+  { name: "Electricity", color: "#D97706" },
+  { name: "Water", color: "#0284C7" },
+  { name: "Internet", color: "#6366F1" },
+  { name: "Transportation", color: "#DB2777" },
+  { name: "Shopping", color: "#E11D48" },
+  { name: "Entertainment", color: "#9333EA" },
+  { name: "Travel", color: "#0D9488" },
+  { name: "Medical", color: "#DC2626" },
+  { name: "Education", color: "#4F46E5" },
+  { name: "Other", color: "#64748B" },
 ];
 
 export default function AddGroupExpenseModal({
@@ -379,7 +379,9 @@ export default function AddGroupExpenseModal({
                   }`}
                   onClick={() => setCategoryName(cat.name)}
                 >
-                  <span className="cat-chip-icon">{cat.icon}</span>
+                  <span className="cat-chip-icon">
+                    <CategoryIcon name={cat.name} size={14} />
+                  </span>
                   <span className="cat-chip-name">{cat.name}</span>
                 </button>
               ))}
@@ -471,7 +473,7 @@ export default function AddGroupExpenseModal({
               <div>
                 <div className="equal-split-summary-badge">
                   <div className="equal-badge-icon">
-                    <Sparkles size={18} />
+                    <Check size={18} />
                   </div>
                   <div className="equal-badge-text">
                     <strong>₹{equalSharePerPerson} per person</strong>
@@ -529,7 +531,7 @@ export default function AddGroupExpenseModal({
                   </div>
                   <span style={{ fontSize: "0.82rem" }}>
                     {isPercentValid
-                      ? "Split is 100% balanced ✨"
+                      ? "Split is 100% balanced"
                       : roundedTotalPct < 100
                       ? `${(100 - roundedTotalPct).toFixed(1)}% remaining`
                       : `${(roundedTotalPct - 100).toFixed(1)}% over 100%`}
@@ -608,7 +610,7 @@ export default function AddGroupExpenseModal({
                   </div>
                   <span style={{ fontSize: "0.82rem" }}>
                     {Math.abs(exactDiff) <= 0.05
-                      ? "Amounts match total ✨"
+                      ? "Amounts match total"
                       : exactDiff > 0
                       ? `₹${exactDiff.toFixed(2)} remaining`
                       : `₹${Math.abs(exactDiff).toFixed(2)} over total`}

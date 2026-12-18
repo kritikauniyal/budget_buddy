@@ -1,11 +1,9 @@
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL !== undefined
     ? import.meta.env.VITE_API_BASE_URL
-    : import.meta.env.PROD
-    ? ""
-    : "http://127.0.0.1:8000";
+    : "";
 
-// Standard request helper with JSON parsing and error handling
+// Standard request helper with JSON parsing, HTTP-only cookie support, and error handling
 async function request(endpoint, options = {}) {
   const token = localStorage.getItem("budget_buddy_token");
   const headers = {
@@ -17,7 +15,11 @@ async function request(endpoint, options = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
   let response;
   try {
-    response = await fetch(url, { ...options, headers });
+    response = await fetch(url, {
+      credentials: "include",
+      ...options,
+      headers,
+    });
   } catch (err) {
     throw new Error(
       import.meta.env.PROD
@@ -69,6 +71,12 @@ export const api = {
 
   getMe: async () => {
     return await request("/api/auth/me");
+  },
+
+  logout: async () => {
+    return await request("/api/auth/logout", {
+      method: "POST",
+    });
   },
 
   updateProfile: async (data) => {
@@ -181,6 +189,7 @@ export const api = {
     const url = `${API_BASE_URL}/api/upload/receipt`;
     const response = await fetch(url, {
       method: "POST",
+      credentials: "include",
       headers,
       body: formData,
     });
@@ -429,6 +438,19 @@ export const api = {
     return await request(`/api/invitations/${token}/guest-join`, {
       method: "POST",
       body: JSON.stringify(guestData),
+    });
+  },
+
+  restoreGuestAccess: async (data) => {
+    return await request("/api/invitations/guest/restore", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  createGuestRestoreLink: async (groupId, userId) => {
+    return await request(`/api/invitations/group/${groupId}/members/${userId}/restore-link`, {
+      method: "POST",
     });
   },
 

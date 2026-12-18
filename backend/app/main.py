@@ -33,6 +33,19 @@ FRONTEND_DIST = os.path.join(PROJECT_ROOT, "frontend", "dist")
 # Create database tables automatically
 Base.metadata.create_all(bind=engine)
 
+# Ensure incremental columns exist on existing MySQL/SQLite tables safely
+try:
+    from sqlalchemy import inspect as sa_inspect, text as sa_text
+    _insp = sa_inspect(engine)
+    if "group_invitations" in _insp.get_table_names():
+        _inv_cols = [c["name"] for c in _insp.get_columns("group_invitations")]
+        if "invited_user_id" not in _inv_cols:
+            with engine.connect() as _conn:
+                _conn.execute(sa_text("ALTER TABLE group_invitations ADD COLUMN invited_user_id INT NULL"))
+                _conn.commit()
+except Exception:
+    pass
+
 app = FastAPI(
     title=settings.APP_NAME,
     description="Professional Personal Expense and Budget Management System",

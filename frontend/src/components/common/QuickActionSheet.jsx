@@ -210,7 +210,7 @@ export default function QuickActionSheet({
                 onNavigate("Recurring");
               }}
             >
-              <div className="sheet-action-icon" style={{ background: "rgba(117, 87, 232, 0.12)", color: "#7557E8" }}>
+              <div className="sheet-action-icon" style={{ background: "#EEF2FF", color: "#4F46E5" }}>
                 <Repeat size={22} />
               </div>
               <div className="sheet-action-info">
@@ -275,17 +275,17 @@ export default function QuickActionSheet({
                     setExpenseForm({ ...expenseForm, category: e.target.value })
                   }
                 >
-                  <option value="Food">🍔 Food</option>
-                  <option value="Shopping">🛍️ Shopping</option>
-                  <option value="Travel">🚗 Travel</option>
-                  <option value="Groceries">🛒 Groceries</option>
-                  <option value="Bills">⚡ Bills</option>
-                  <option value="Rent">🏠 Rent</option>
-                  <option value="Electricity">💡 Electricity</option>
-                  <option value="Medical">💊 Medical</option>
-                  <option value="Entertainment">🎬 Entertainment</option>
-                  <option value="Education">📚 Education</option>
-                  <option value="Other">📦 Other</option>
+                  <option value="Food">Food</option>
+                  <option value="Shopping">Shopping</option>
+                  <option value="Travel">Travel</option>
+                  <option value="Groceries">Groceries</option>
+                  <option value="Bills">Bills</option>
+                  <option value="Rent">Rent</option>
+                  <option value="Electricity">Electricity</option>
+                  <option value="Medical">Medical</option>
+                  <option value="Entertainment">Entertainment</option>
+                  <option value="Education">Education</option>
+                  <option value="Other">Other</option>
                 </select>
               </div>
 
@@ -301,11 +301,11 @@ export default function QuickActionSheet({
                     })
                   }
                 >
-                  <option value="UPI">📱 UPI</option>
-                  <option value="Cash">💵 Cash</option>
-                  <option value="Debit Card">💳 Debit Card</option>
-                  <option value="Credit Card">💳 Credit Card</option>
-                  <option value="Net Banking">🏦 Net Banking</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Debit Card">Debit Card</option>
+                  <option value="Credit Card">Credit Card</option>
+                  <option value="Net Banking">Net Banking</option>
                 </select>
               </div>
             </div>
@@ -386,12 +386,12 @@ export default function QuickActionSheet({
                     })
                   }
                 >
-                  <option value="Salary">💼 Salary</option>
-                  <option value="Freelance">💻 Freelance</option>
-                  <option value="Investments">📈 Investments</option>
-                  <option value="Gifts">🎁 Gifts</option>
-                  <option value="Refund">🔄 Refund</option>
-                  <option value="Other">💰 Other</option>
+                  <option value="Salary">Salary</option>
+                  <option value="Freelance">Freelance</option>
+                  <option value="Investments">Investments</option>
+                  <option value="Gifts">Gifts</option>
+                  <option value="Refund">Refund</option>
+                  <option value="Other">Other</option>
                 </select>
               </div>
 

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from "react";
 import {
-  Wallet,
   Mail,
   Lock,
   User,
@@ -12,14 +11,16 @@ import {
   CheckCircle2,
   ArrowRight,
   KeyRound,
-  ArrowLeft
+  ArrowLeft,
+  ShieldCheck
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../services/api";
+import BudgetBuddyLogo from "../../components/common/BudgetBuddyLogo";
 
-export default function AuthPage() {
-  const { login, register } = useAuth();
-  const [authMode, setAuthMode] = useState("login"); // 'login' | 'register' | 'forgot'
+export default function AuthPage({ initialMode = "login", sessionExpired = false }) {
+  const { login, register, setGuestSession } = useAuth();
+  const [authMode, setAuthMode] = useState(initialMode || "login"); // 'login' | 'register' | 'forgot' | 'guest_restore'
   const [showPassword, setShowPassword] = useState(false);
 
   // Invitation info if invited via link
@@ -34,8 +35,12 @@ export default function AuthPage() {
     confirmPassword: "",
   });
 
+  // Guest Restore state
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [recoveryPhone, setRecoveryPhone] = useState("");
+
   // Forgot Password specific state
-  const [forgotStep, setForgotStep] = useState(1); // 1 = request code, 2 = enter code & reset
+  const [forgotStep, setForgotStep] = useState(1);
   const [resetCode, setResetCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
@@ -46,12 +51,18 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (initialMode) {
+      setAuthMode(initialMode);
+    }
+  }, [initialMode]);
+
+  useEffect(() => {
     const match = window.location.pathname.match(/\/invite\/([a-zA-Z0-9_-]+)/);
     const params = new URLSearchParams(window.location.search);
     const token = (match && match[1]) || params.get("invite") || localStorage.getItem("budget_buddy_pending_invite");
     if (token) {
       setInviteToken(token);
-      setAuthMode("register"); // Default to register for new invites
+      setAuthMode("register");
       api.inspectInvitation(token)
         .then((data) => {
           setInviteDetails(data);
@@ -118,6 +129,30 @@ export default function AuthPage() {
     }
   };
 
+  const handleGuestRestore = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSuccessMsg("");
+
+    if (!recoveryCode.trim()) {
+      setError("Please enter your Guest Recovery Code.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await api.restoreGuestAccess({
+        recovery_code: recoveryCode.trim().toUpperCase(),
+        phone: recoveryPhone.trim() || null,
+      });
+      setGuestSession(res.user, res.recovery_code || null);
+    } catch (err) {
+      setError(err.message || "Invalid recovery code. Ask your group admin for a fresh invite link.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleRequestResetCode = async (e) => {
     e.preventDefault();
     if (!formData.email.trim()) {
@@ -178,42 +213,62 @@ export default function AuthPage() {
     <div className="auth-page-container">
       <div className="auth-card">
         <div className="auth-header">
-          <div className="auth-brand-badge">
-            <Wallet size={32} strokeWidth={2.2} />
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: "14px" }}>
+            <BudgetBuddyLogo variant="full" size={42} theme="light" />
           </div>
-          <h1>Budget Buddy</h1>
           <p className="auth-subtitle">
             {inviteDetails
-              ? `You're invited to join '${inviteDetails.group_name}'!`
+              ? `You are invited to join "${inviteDetails.group_name}"`
+              : authMode === "guest_restore"
+              ? "Restore Guest Access to Your Groups"
               : authMode === "register"
-              ? "Plan Smart • Spend Better • Live Better"
+              ? "Create your personal & group finance workspace"
               : authMode === "forgot"
               ? "Account Recovery & Password Reset"
-              : "Sign in to access your financial dashboard"}
+              : "Sign in to manage balances, budgets & shared groups"}
           </p>
         </div>
+
+        {sessionExpired && authMode === "guest_restore" && (
+          <div
+            style={{
+              background: "#FFFBEB",
+              border: "1px solid #FDE68A",
+              color: "#92400E",
+              borderRadius: "10px",
+              padding: "10px 12px",
+              marginBottom: "14px",
+              fontSize: "0.84rem",
+              display: "flex",
+              alignItems: "flex-start",
+              gap: "8px",
+            }}
+          >
+            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: "2px" }} />
+            <span>
+              Your guest session expired. Enter your Recovery Code below or open a fresh WhatsApp link from your group admin.
+            </span>
+          </div>
+        )}
 
         {inviteDetails && (
           <div
             style={{
-              background: "linear-gradient(135deg, rgba(117, 87, 232, 0.15), rgba(34, 184, 160, 0.15))",
-              border: "1px solid rgba(117, 87, 232, 0.3)",
+              background: "#EEF2FF",
+              border: "1px solid #C7D2FE",
               borderRadius: "12px",
               padding: "12px 14px",
               marginBottom: "16px",
               display: "flex",
               alignItems: "center",
               gap: "10px",
-              fontSize: "0.88rem",
-              color: "#4f46e5",
+              fontSize: "0.86rem",
+              color: "#172554",
             }}
           >
-            <Users size={22} style={{ flexShrink: 0 }} />
+            <Users size={20} color="#4F46E5" style={{ flexShrink: 0 }} />
             <div>
-              <strong>{inviteDetails.invited_by_name}</strong> invited you to join the group <strong>{inviteDetails.group_name}</strong> ({inviteDetails.group_type}).
-              <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "2px" }}>
-                {authMode === "register" ? "Create an account" : "Sign in"} below to automatically accept and view shared expenses.
-              </div>
+              <strong>{inviteDetails.invited_by_name}</strong> invited you to join <strong>{inviteDetails.group_name}</strong>.
             </div>
           </div>
         )}
@@ -226,19 +281,104 @@ export default function AuthPage() {
         )}
 
         {successMsg && (
-          <div className="auth-alert" style={{ background: "#f0fdf4", color: "#166534", border: "1px solid #bbf7d0", padding: "10px 14px", borderRadius: "8px", display: "flex", alignItems: "center", gap: "8px", marginBottom: "14px", fontSize: "0.88rem" }}>
+          <div
+            className="auth-alert"
+            style={{
+              background: "#F0FDF4",
+              color: "#166534",
+              border: "1px solid #BBF7D0",
+              padding: "10px 14px",
+              borderRadius: "10px",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              marginBottom: "14px",
+              fontSize: "0.86rem"
+            }}
+          >
             <CheckCircle2 size={16} />
             <span>{successMsg}</span>
           </div>
         )}
 
-        {/* FORGOT PASSWORD FORM */}
-        {authMode === "forgot" ? (
+        {/* GUEST ACCESS / RESTORE FORM */}
+        {authMode === "guest_restore" ? (
+          <div>
+            <div
+              style={{
+                background: "#F8FAFC",
+                border: "1px solid #E2E8F0",
+                borderRadius: "12px",
+                padding: "12px 14px",
+                marginBottom: "16px",
+                fontSize: "0.83rem",
+                color: "#475569",
+                lineHeight: 1.5,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700, color: "#0F172A", marginBottom: "4px" }}>
+                <ShieldCheck size={15} color="#0D9488" />
+                <span>How Guest Access Works</span>
+              </div>
+              Invited friends enter directly via their WhatsApp link without registering. If your browser session expired, enter your saved Recovery Code below.
+            </div>
+
+            <form onSubmit={handleGuestRestore} className="auth-form">
+              <div className="form-group">
+                <label>Guest Recovery Code</label>
+                <div className="input-with-icon">
+                  <KeyRound size={18} className="input-icon" />
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. CHHO-A1B2C3"
+                    value={recoveryCode}
+                    onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                  />
+                </div>
+              </div>
+
+              <div className="form-group">
+                <label>Phone Number (If provided on invite)</label>
+                <div className="input-with-icon">
+                  <Phone size={18} className="input-icon" />
+                  <input
+                    type="tel"
+                    placeholder="Optional verification phone"
+                    value={recoveryPhone}
+                    onChange={(e) => setRecoveryPhone(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <button type="submit" className="primary-button auth-submit-btn" disabled={loading}>
+                {loading ? "Restoring..." : "Restore Guest Access"}
+                <ArrowRight size={17} />
+              </button>
+            </form>
+
+            <div style={{ textAlign: "center", marginTop: "16px" }}>
+              <button
+                type="button"
+                className="auth-switch-btn"
+                style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+                onClick={() => {
+                  setAuthMode("login");
+                  setError("");
+                  setSuccessMsg("");
+                }}
+              >
+                <ArrowLeft size={15} /> Back to Sign In
+              </button>
+            </div>
+          </div>
+        ) : authMode === "forgot" ? (
+          /* FORGOT PASSWORD FORM */
           <div>
             {forgotStep === 1 ? (
               <form onSubmit={handleRequestResetCode} className="auth-form">
-                <p style={{ fontSize: "0.88rem", color: "#64748b", marginBottom: "14px" }}>
-                  Enter your registered email address and we'll send you a verification code to reset your password.
+                <p style={{ fontSize: "0.86rem", color: "#64748B", marginBottom: "14px" }}>
+                  Enter your registered email address to generate a verification code.
                 </p>
                 <div className="form-group">
                   <label>Email Address</label>
@@ -262,8 +402,8 @@ export default function AuthPage() {
             ) : (
               <form onSubmit={handleResetPasswordSubmit} className="auth-form">
                 {resetHint && (
-                  <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", padding: "10px 12px", borderRadius: "8px", color: "#1e40af", fontSize: "0.85rem", marginBottom: "12px" }}>
-                    Your verification code is: <strong>{resetHint}</strong>
+                  <div style={{ background: "#EFF6FF", border: "1px solid #BFDBFE", padding: "10px 12px", borderRadius: "10px", color: "#1E40AF", fontSize: "0.85rem", marginBottom: "12px" }}>
+                    Verification code: <strong>{resetHint}</strong>
                   </div>
                 )}
 
@@ -351,7 +491,7 @@ export default function AuthPage() {
                     <input
                       type="text"
                       required
-                      placeholder="e.g. John Doe"
+                      placeholder="e.g. Kritika Uniyal"
                       value={formData.fullName}
                       onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
                     />
@@ -396,7 +536,7 @@ export default function AuthPage() {
                     style={{
                       background: "none",
                       border: "none",
-                      color: "#7557E8",
+                      color: "#4F46E5",
                       fontSize: "0.82rem",
                       fontWeight: "600",
                       cursor: "pointer",
@@ -427,6 +567,7 @@ export default function AuthPage() {
                   className="toggle-password"
                   onClick={() => setShowPassword(!showPassword)}
                   tabIndex={-1}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                 </button>
@@ -458,19 +599,19 @@ export default function AuthPage() {
                 ? "Authenticating..."
                 : authMode === "register"
                 ? (inviteDetails ? `Join ${inviteDetails.group_name}` : "Create Account")
-                : "Sign In to Dashboard"}
+                : "Sign In"}
               <ArrowRight size={17} />
             </button>
           </form>
         )}
 
-        {authMode !== "forgot" && (
+        {authMode !== "forgot" && authMode !== "guest_restore" && (
           <>
             <div className="auth-divider">
               <span>OR</span>
             </div>
 
-            <div className="auth-footer">
+            <div className="auth-footer" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               {authMode === "register" ? (
                 <p>
                   Already have an account?{" "}
@@ -502,6 +643,22 @@ export default function AuthPage() {
                   </button>
                 </p>
               )}
+
+              <p style={{ fontSize: "0.82rem", color: "#64748B" }}>
+                Invited as a guest?{" "}
+                <button
+                  type="button"
+                  className="auth-switch-btn"
+                  style={{ color: "#0D9488" }}
+                  onClick={() => {
+                    setAuthMode("guest_restore");
+                    setError("");
+                    setSuccessMsg("");
+                  }}
+                >
+                  Restore Guest Session
+                </button>
+              </p>
             </div>
           </>
         )}

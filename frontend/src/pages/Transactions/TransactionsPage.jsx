@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { History, Search, ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { History, Search, ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Receipt } from "lucide-react";
 import api from "../../services/api";
+import { CategoryIcon } from "../../utils/icons";
 
 export default function TransactionsPage() {
   const [transactions, setTransactions] = useState([]);
@@ -84,7 +85,9 @@ export default function TransactionsPage() {
         <div className="mobile-tx-feed" style={{ marginTop: "6px" }}>
           {transactions.length === 0 ? (
             <div className="empty-tx-mobile">
-              <div className="empty-tx-icon">🧾</div>
+              <div className="empty-tx-icon">
+                <Receipt size={24} />
+              </div>
               <h5>{loading ? "Loading transactions..." : "No matching transactions found"}</h5>
               <p>Try clearing filters or search keywords.</p>
             </div>
@@ -94,12 +97,11 @@ export default function TransactionsPage() {
                 <div
                   className="mobile-tx-avatar"
                   style={{
-                    backgroundColor: item.type === "income" ? "#ecfdf5" : "#fef2f2"
+                    backgroundColor: item.type === "income" ? "#ECFDF5" : "#EEF2FF",
+                    color: item.type === "income" ? "#0D9488" : "#4F46E5"
                   }}
                 >
-                  <span className="mobile-tx-icon">
-                    {item.category_icon || (item.type === "income" ? "💰" : "💳")}
-                  </span>
+                  <CategoryIcon name={item.category || item.name} size={17} />
                 </div>
                 <div className="mobile-tx-info">
                   <strong className="mobile-tx-title">{item.name}</strong>
@@ -154,7 +156,15 @@ export default function TransactionsPage() {
                     <tr key={`${item.type}-${item.id}`}>
                       <td>
                         <div className="transaction-name">
-                          <span className="transaction-emoji">{item.category_icon || (item.type === "income" ? "💰" : "💳")}</span>
+                          <span
+                            className="tx-table-icon"
+                            style={{
+                              backgroundColor: item.type === "income" ? "#ECFDF5" : "#EEF2FF",
+                              color: item.type === "income" ? "#0D9488" : "#4F46E5"
+                            }}
+                          >
+                            <CategoryIcon name={item.category || item.name} size={15} />
+                          </span>
                           <strong>{item.name}</strong>
                         </div>
                       </td>

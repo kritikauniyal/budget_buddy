@@ -1,9 +1,28 @@
 
 :root {
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  color: #20243a;
+  --bg-page: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --border-color: #e2e8f0;
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+  --brand-navy: #172554;
+  --brand-indigo: #4f46e5;
+  --brand-teal: #0d9488;
+  --danger: #dc2626;
+  --success: #16a34a;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: var(--text-main);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 html, body {
@@ -11,7 +30,8 @@ html, body {
   padding: 0;
   overflow-x: hidden;
   touch-action: manipulation;
-  background: #f8fafc;
+  background: var(--bg-page);
+  color: var(--text-main);
 }
 
 * {
@@ -29,90 +49,97 @@ button {
 .app-container {
   display: flex;
   min-height: 100vh;
-  background: #f7f8fc;
+  background: var(--bg-page);
 }
 
 /* SIDEBAR */
 
 .sidebar {
-  width: 255px;
-  min-width: 255px;
-  background: #191b35;
+  width: 256px;
+  min-width: 256px;
+  background: #172554;
   color: #fff;
   min-height: 100vh;
-  padding: 25px 17px;
+  padding: 22px 16px;
   display: flex;
   flex-direction: column;
+  transition: width 0.2s ease, min-width 0.2s ease, transform 0.25s ease;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 7px 35px;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px 26px;
 }
 
 .brand-icon {
-  width: 43px;
-  height: 43px;
-  background: #7557e8;
-  border-radius: 13px;
+  width: 40px;
+  height: 40px;
+  background: #4f46e5;
+  border-radius: 12px;
   display: grid;
   place-items: center;
 }
 
 .brand h2 {
-  font-size: 17px;
-  margin: 0 0 4px;
+  font-size: 16px;
+  margin: 0 0 2px;
 }
 
 .brand span {
-  color: #a6a8c0;
+  color: #94a3b8;
   font-size: 10px;
 }
 
 .nav-label {
   font-size: 10px;
-  color: #8588a5;
-  letter-spacing: 1.3px;
+  color: #94a3b8;
+  letter-spacing: 1.2px;
+  font-weight: 700;
   padding: 0 12px;
-  margin-bottom: 13px;
+  margin-bottom: 10px;
 }
 
 .navigation {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 4px;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 12px;
   border: 0;
   background: transparent;
-  color: #a8abc3;
-  padding: 13px 12px;
-  border-radius: 9px;
+  color: #cbd5e1;
+  padding: 11px 12px;
+  border-radius: 10px;
   width: 100%;
   text-align: left;
-  font-size: 13px;
-  transition: .2s;
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-.nav-item:hover,
-.nav-item.active {
-  background: #302a58;
+.nav-item:hover {
+  background: rgba(255, 255, 255, 0.08);
   color: #fff;
 }
 
 .nav-item.active {
-  border-left: 3px solid #967df7;
+  background: rgba(79, 70, 229, 0.28);
+  color: #fff;
+  font-weight: 600;
+  border-left: 3px solid #0d9488;
 }
 
 .nav-count {
   margin-left: auto;
-  background: #7557e8;
+  background: #4f46e5;
   color: white;
   padding: 3px 8px;
   border-radius: 12px;
@@ -725,18 +752,18 @@ button {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  background: #7557e8;
+  background: #4f46e5;
   color: white;
   border: none;
-  padding: 12px 17px;
-  border-radius: 9px;
-  font-size: 12px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 13px;
   font-weight: 600;
-  transition: .2s;
+  transition: background 0.15s ease, transform 0.15s ease;
 }
 
 .primary-button:hover {
-  background: #6041d1;
+  background: #4338ca;
   transform: translateY(-1px);
 }
 
@@ -745,16 +772,16 @@ button {
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 17px;
+  gap: 16px;
   margin-bottom: 22px;
 }
 
 .stat-card,
 .panel {
-  background: white;
-  border: 1px solid #edf0f5;
-  border-radius: 13px;
-  box-shadow: 0 3px 12px rgba(27, 34, 65, .025);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 .stat-card {
@@ -1259,24 +1286,38 @@ tbody tr:last-child td {
 @media (max-width: 768px) {
   .sidebar {
     position: fixed;
-    z-index: 20;
+    z-index: 1100;
     top: 0;
     bottom: 0;
     left: 0;
+    width: 272px;
+    min-width: 272px;
     transform: translateX(-100%);
-    transition: transform .25s;
+    transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    overflow-y: auto;
+  }
+
+  .sidebar.collapsed {
+    width: 272px;
+    min-width: 272px;
+  }
+
+  .desktop-collapse-btn {
+    display: none !important;
   }
 
   .sidebar.sidebar-open {
     transform: translateX(0);
+    box-shadow: 12px 0 32px rgba(15, 23, 42, 0.35);
   }
 
   .mobile-overlay {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, .4);
-    z-index: 15;
+    background: rgba(15, 23, 42, 0.52);
+    backdrop-filter: blur(2px);
+    z-index: 1090;
   }
 
   .mobile-menu,
@@ -5332,6 +5373,290 @@ body.dark-mode .swal-mobile-title {
 body.dark-mode .swal2-html-container {
   color: #cbd5e1 !important;
 }
+
+/* ==========================================================================
+   FINTECH SAAS REDESIGN SYSTEM TOKENS & OVERRIDES
+   Palette: Deep Navy (#172554), Indigo (#4F46E5), Teal (#0D9488), Slate (#F8FAFC)
+   ========================================================================== */
+
+.desktop-collapse-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.desktop-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+@media (min-width: 961px) {
+  .sidebar.collapsed {
+    width: 78px;
+    min-width: 78px;
+    padding: 20px 10px;
+    align-items: center;
+  }
+
+  .sidebar.collapsed .brand {
+    flex-direction: column;
+    gap: 10px;
+    padding: 0 0 20px;
+  }
+
+  .sidebar.collapsed .nav-item {
+    justify-content: center;
+    padding: 12px;
+  }
+
+  .sidebar.collapsed .profile {
+    justify-content: center;
+  }
+}
+
+.kpi-5-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 1280px) {
+  .kpi-5-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .kpi-5-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.outline-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  font-size: 13px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.outline-button:hover {
+  background: var(--bg-subtle);
+  border-color: #cbd5e1;
+}
+
+.stat-icon.indigo {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.stat-icon.teal {
+  background: #ccfbf1;
+  color: #0d9488;
+}
+
+.stat-icon.amber {
+  background: #fef3c7;
+  color: #d97706;
+}
+
+.stat-icon.navy {
+  background: #dbeafe;
+  color: #172554;
+}
+
+.stat-icon.green {
+  background: #dcfce7;
+  color: #16a34a;
+}
+
+.tx-table-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.dash-empty-box {
+  padding: 26px 16px;
+  text-align: center;
+  border: 1px dashed var(--border-color);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+}
+
+.dash-empty-box p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.dash-empty-icon {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.dash-compact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dash-compact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.dash-compact-row:hover {
+  border-color: #c7d2fe;
+  background: #f8fafc;
+}
+
+.dash-compact-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.dash-icon-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.dash-icon-box.indigo {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.dash-compact-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dash-compact-text strong {
+  font-size: 13.5px;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dash-compact-text span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.dash-compact-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+.dash-compact-right strong {
+  font-size: 13.5px;
+  color: var(--text-main);
+}
+
+.dash-compact-right span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Fintech Deep Navy Hero Card & Bottom FAB */
+.finance-hero-card {
+  background: linear-gradient(135deg, #172554 0%, #1e3a8a 62%, #0f766e 100%) !important;
+  box-shadow: 0 12px 28px -8px rgba(23, 37, 84, 0.45) !important;
+}
+
+.auth-page-container {
+  background: radial-gradient(circle at 12% 18%, #1e3a8a 0%, #172554 45%, #0f172a 100%) !important;
+}
+
+.bottom-nav-fab-circle {
+  background: linear-gradient(135deg, #4f46e5 0%, #172554 100%) !important;
+  box-shadow: 0 6px 16px rgba(23, 37, 84, 0.4) !important;
+}
+
+/* Mobile bottom nav z-index remains cleanly below mobile sidebar drawer */
+.mobile-bottom-nav {
+  z-index: 950 !important;
+}
+
+/* Dark mode extensions for new components */
+body.dark-mode .dash-compact-row {
+  background: #131c31 !important;
+  border-color: #1e293b !important;
+}
+
+body.dark-mode .dash-compact-row:hover {
+  border-color: #4f46e5 !important;
+  background: #172038 !important;
+}
+
+body.dark-mode .dash-compact-text strong,
+body.dark-mode .dash-compact-right strong,
+body.dark-mode .outline-button {
+  color: #f8fafc !important;
+}
+
+body.dark-mode .outline-button {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+}
+
+body.dark-mode .dash-empty-box {
+  border-color: #334155 !important;
+}
+
+body.dark-mode .budget-glance-card {
+  background: #131c31 !important;
+  border-color: #1e293b !important;
+}
+
+body.dark-mode .period-pill-btn {
+  background: #131c31 !important;
+  color: #cbd5e1 !important;
+  border-color: #334155 !important;
+}
+
+body.dark-mode .period-pill-btn.active {
+  background: #4f46e5 !important;
+  color: #ffffff !important;
+  border-color: #4f46e5 !important;
+}
+
 
 
 

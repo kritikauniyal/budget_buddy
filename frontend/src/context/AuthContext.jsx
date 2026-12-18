@@ -7,29 +7,39 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(() => localStorage.getItem("budget_buddy_token"));
   const [loading, setLoading] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
 
-  // Validate session on startup
+  // Validate session on startup (supports BOTH Bearer JWT and HTTP-only Guest Session Cookie)
   useEffect(() => {
+    let active = true;
     async function verifySession() {
-      if (!token) {
-        setLoading(false);
-        return;
-      }
-
       try {
         const currentUser = await api.getMe();
-        setUser(currentUser);
+        if (active) {
+          setUser(currentUser);
+          setSessionExpired(false);
+        }
       } catch (err) {
-        console.warn("Session expired or invalid, clearing token:", err);
-        localStorage.removeItem("budget_buddy_token");
-        setToken(null);
+        if (!active) return;
+        const msg = (err?.message || "").toLowerCase();
+        if (msg.includes("guest session expired")) {
+          setSessionExpired(true);
+        }
+        if (token) {
+          console.warn("Session expired or invalid, clearing token:", err);
+          localStorage.removeItem("budget_buddy_token");
+          setToken(null);
+        }
         setUser(null);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
 
     verifySession();
+    return () => {
+      active = false;
+    };
   }, [token]);
 
   const login = async (email, password) => {
@@ -37,6 +47,7 @@ export function AuthProvider({ children }) {
     localStorage.setItem("budget_buddy_token", data.access_token);
     setToken(data.access_token);
     setUser(data.user);
+    setSessionExpired(false);
     return data;
   };
 
@@ -51,19 +62,44 @@ export function AuthProvider({ children }) {
     localStorage.setItem("budget_buddy_token", data.access_token);
     setToken(data.access_token);
     setUser(data.user);
+    setSessionExpired(false);
     return data;
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await api.logout();
+    } catch (e) {
+      // Ignore network errors on logout
+    }
     localStorage.removeItem("budget_buddy_token");
+    sessionStorage.removeItem("budget_buddy_guest_recovery_code");
     setToken(null);
     setUser(null);
+    setSessionExpired(false);
   };
 
   const setAuthSession = (newToken, newUser) => {
-    localStorage.setItem("budget_buddy_token", newToken);
-    setToken(newToken);
+    if (newToken) {
+      localStorage.setItem("budget_buddy_token", newToken);
+      setToken(newToken);
+    } else {
+      localStorage.removeItem("budget_buddy_token");
+      setToken(null);
+    }
     setUser(newUser);
+    setSessionExpired(false);
+  };
+
+  // HTTP-only cookie-backed guest session (no JWT stored in localStorage)
+  const setGuestSession = (guestUser, recoveryCode = null) => {
+    localStorage.removeItem("budget_buddy_token");
+    setToken(null);
+    setUser(guestUser);
+    setSessionExpired(false);
+    if (recoveryCode) {
+      sessionStorage.setItem("budget_buddy_guest_recovery_code", recoveryCode);
+    }
   };
 
   return (
@@ -73,11 +109,13 @@ export function AuthProvider({ children }) {
         token,
         isAuthenticated: !!user,
         loading,
+        sessionExpired,
         login,
         register,
         logout,
         setUser,
-        setAuthSession
+        setAuthSession,
+        setGuestSession,
       }}
     >
       {children}
@@ -92,4 +130,3 @@ export function useAuth() {
   }
   return context;
 }
-

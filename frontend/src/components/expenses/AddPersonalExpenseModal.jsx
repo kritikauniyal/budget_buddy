@@ -11,21 +11,22 @@ import {
   Trash2
 } from "lucide-react";
 import api from "../../services/api";
+import { CategoryIcon } from "../../utils/icons";
 
 const CATEGORIES = [
-  { name: "Food", icon: "🍔" },
-  { name: "Grocery", icon: "🛒" },
-  { name: "Rent", icon: "🏠" },
-  { name: "Electricity", icon: "⚡" },
-  { name: "Water", icon: "💧" },
-  { name: "Internet", icon: "🌐" },
-  { name: "Transportation", icon: "🚗" },
-  { name: "Shopping", icon: "🛍️" },
-  { name: "Entertainment", icon: "🎟️" },
-  { name: "Travel", icon: "✈️" },
-  { name: "Medical", icon: "🏥" },
-  { name: "Education", icon: "📚" },
-  { name: "Other", icon: "📋" },
+  { name: "Food" },
+  { name: "Grocery" },
+  { name: "Rent" },
+  { name: "Electricity" },
+  { name: "Water" },
+  { name: "Internet" },
+  { name: "Transportation" },
+  { name: "Shopping" },
+  { name: "Entertainment" },
+  { name: "Travel" },
+  { name: "Medical" },
+  { name: "Education" },
+  { name: "Other" },
 ];
 
 export default function AddPersonalExpenseModal({
@@ -210,7 +211,9 @@ export default function AddPersonalExpenseModal({
                   className={`category-chip ${category === cat.name ? "active" : ""}`}
                   onClick={() => setCategory(cat.name)}
                 >
-                  <span className="cat-chip-icon">{cat.icon}</span>
+                  <span className="cat-chip-icon">
+                    <CategoryIcon name={cat.name} size={14} />
+                  </span>
                   <span className="cat-chip-name">{cat.name}</span>
                 </button>
               ))}

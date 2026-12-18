@@ -2,46 +2,43 @@ import React, { useState, useEffect, useCallback } from "react";
 import {
   X,
   UserPlus,
-  Smartphone,
   Copy,
   Check,
   MessageSquare,
-  Mail,
   Trash2,
   Search,
-  UserCheck,
-  Send,
   Users,
   Clock,
-  ExternalLink
+  User,
+  Phone,
+  Mail,
+  Send
 } from "lucide-react";
 import api from "../../services/api";
 import { confirmDelete, showSuccess, showError } from "../../utils/swal";
 
 export default function InviteMembersModal({ group, currentUser, onClose, onMembersInvited }) {
-  const [activeTab, setActiveTab] = useState("registered"); // 'registered' | 'link' | 'manual' | 'pending'
-  
+  const [activeTab, setActiveTab] = useState("guest"); // 'guest' | 'registered' | 'pending'
+
+  // Targeted Guest Invite State (creates user with is_guest=1 + unique link)
+  const [guestName, setGuestName] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [createdGuestInvite, setCreatedGuestInvite] = useState(null);
+
   // Real registered eligible friends from DB
   const [eligibleFriends, setEligibleFriends] = useState([]);
   const [loadingFriends, setLoadingFriends] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [invitingFriendId, setInvitingFriendId] = useState(null);
 
-  // Manual contact inputs
-  const [manualName, setManualName] = useState("");
-  const [manualEmail, setManualEmail] = useState("");
-  const [manualPhone, setManualPhone] = useState("");
-  const [manualContacts, setManualContacts] = useState([]);
-
-  // Database invitations & link
+  // Database invitations
   const [existingInvites, setExistingInvites] = useState([]);
-  const [universalInvite, setUniversalInvite] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [copiedToken, setCopiedToken] = useState(null);
 
-  // Fetch real registered eligible friends from database
   const loadEligibleFriends = useCallback(async (query = "") => {
     if (!group?.id) return;
     setLoadingFriends(true);
@@ -56,7 +53,6 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
     }
   }, [group?.id]);
 
-  // Fetch group pending invitations from DB
   const loadExistingInvites = useCallback(async () => {
     if (!group?.id) return;
     try {
@@ -67,18 +63,13 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
     }
   }, [group?.id]);
 
-  // Load initial data
   useEffect(() => {
     if (group?.id) {
       loadEligibleFriends("");
       loadExistingInvites();
-      api.getGroupShareLink(group.id)
-        .then((data) => setUniversalInvite(data))
-        .catch((err) => console.warn("Could not load share link:", err));
     }
   }, [group?.id, loadEligibleFriends, loadExistingInvites]);
 
-  // Debounced search for eligible friends
   useEffect(() => {
     const timer = setTimeout(() => {
       loadEligibleFriends(searchQuery);
@@ -91,11 +82,12 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
     return `${window.location.origin}/invite/${token}`;
   };
 
-  const getWhatsAppShareUrl = (token, phoneVal = "") => {
+  const getWhatsAppShareUrl = (token, phoneVal = "", inviteeName = "") => {
     const cleanPhone = phoneVal ? phoneVal.replace(/[^0-9]/g, "") : "";
     const link = formatShareUrl(token);
-    const inviter = currentUser?.full_name || group?.invited_by_name || "A friend";
-    const msg = `Hey! ${inviter} invited you to join the ${group.name} group on Budget Buddy to share expenses and split balances.\n\nJoin our group:\n${link}`;
+    const inviter = currentUser?.full_name || "A friend";
+    const greeting = inviteeName ? `Hi ${inviteeName}! ` : "Hey! ";
+    const msg = `${greeting}${inviter} invited you to join "${group.name}" on Budget Buddy to view expenses and split balances.\n\nOpen invitation:\n${link}`;
     return cleanPhone
       ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`
       : `https://wa.me/?text=${encodeURIComponent(msg)}`;
@@ -112,7 +104,47 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
     }, 2500);
   };
 
-  // Direct 1-Click invite for a real registered user
+  // Invite friend as Guest (creates/identifies user with is_guest=1 + unique link)
+  const handleInviteFriendSubmit = async (e) => {
+    e.preventDefault();
+    if (!guestName.trim() && !guestPhone.trim() && !guestEmail.trim()) {
+      setError("Please enter your friend's name.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await api.inviteGroupMembers(group.id, {
+        contacts: [
+          {
+            name: guestName.trim(),
+            phone: guestPhone.trim() || null,
+            email: guestEmail.trim() || null,
+          },
+        ],
+      });
+
+      if (res && res.length > 0) {
+        setCreatedGuestInvite(res[0]);
+        setNotice(`Invitation created for ${res[0].invitee_name}! Share the link via WhatsApp below.`);
+      } else {
+        setNotice("This user is already an active member of this group.");
+      }
+
+      setGuestName("");
+      setGuestPhone("");
+      setGuestEmail("");
+      await loadExistingInvites();
+      if (onMembersInvited) onMembersInvited();
+    } catch (err) {
+      setError(err.message || "Failed to create invitation.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleInviteRegisteredFriend = async (friend) => {
     setInvitingFriendId(friend.id);
     setError("");
@@ -128,9 +160,8 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
         ],
       });
 
-      // Remove invited friend from eligible list
       setEligibleFriends((prev) => prev.filter((f) => f.id !== friend.id));
-      setNotice(`Invitation sent to ${friend.full_name}! They received an in-app notification.`);
+      setNotice(`Invitation sent to ${friend.full_name}!`);
       await loadExistingInvites();
       if (onMembersInvited) onMembersInvited();
     } catch (err) {
@@ -140,46 +171,6 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
     }
   };
 
-  // Manual contact addition
-  const handleAddManualContact = (e) => {
-    e.preventDefault();
-    if (!manualEmail && !manualPhone) {
-      setError("Please provide an email or phone number.");
-      return;
-    }
-    setError("");
-    setManualContacts((prev) => [
-      ...prev,
-      {
-        name: manualName.trim() || manualEmail.split("@")[0] || manualPhone,
-        email: manualEmail.trim() || null,
-        phone: manualPhone.trim() || null,
-      },
-    ]);
-    setManualName("");
-    setManualEmail("");
-    setManualPhone("");
-  };
-
-  // Send batch invites for manual contacts
-  const handleSendManualBatch = async () => {
-    if (manualContacts.length === 0) return;
-    setLoading(true);
-    setError("");
-    try {
-      await api.inviteGroupMembers(group.id, { contacts: manualContacts });
-      setManualContacts([]);
-      setNotice("Invitations recorded successfully in the database!");
-      await loadExistingInvites();
-      if (onMembersInvited) onMembersInvited();
-    } catch (err) {
-      setError(err.message || "Failed to create invitations.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Revoke an invitation
   const handleRevokeInvite = async (invitationId) => {
     const isConfirmed = await confirmDelete({
       title: "Cancel Invitation?",
@@ -190,13 +181,19 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
 
     try {
       await api.cancelInvitation(invitationId);
-      setExistingInvites((prev) => prev.filter((i) => i.id !== invitationId));
+      await loadExistingInvites();
       showSuccess("Invitation cancelled successfully!");
-      // Refresh eligible friends in case revoked user is registered
       loadEligibleFriends(searchQuery);
     } catch (err) {
       showError("Could not cancel invitation", err.message);
     }
+  };
+
+  const getStatusBadgeStyle = (statusVal) => {
+    if (statusVal === "accepted") return { bg: "#DCFCE7", color: "#15803D" };
+    if (statusVal === "declined" || statusVal === "rejected") return { bg: "#FEE2E2", color: "#B91C1C" };
+    if (statusVal === "cancelled" || statusVal === "expired") return { bg: "#F1F5F9", color: "#64748B" };
+    return { bg: "#FEF3C7", color: "#B45309" };
   };
 
   return (
@@ -206,39 +203,37 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card" style={{ maxWidth: "580px", borderRadius: "18px" }}>
-        {/* Header */}
-        <div className="modal-header" style={{ padding: "18px 20px 14px", borderBottom: "1px solid #f1f5f9" }}>
+      <div className="modal-card" style={{ maxWidth: "580px" }}>
+        <div className="modal-header" style={{ padding: "18px 20px 14px", borderBottom: "1px solid #F1F5F9" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <div
               style={{
-                width: "42px",
-                height: "42px",
-                borderRadius: "12px",
-                background: "rgba(99, 102, 241, 0.12)",
-                color: "#6366f1",
+                width: "40px",
+                height: "40px",
+                borderRadius: "10px",
+                background: "#EEF2FF",
+                color: "#4F46E5",
                 display: "grid",
                 placeItems: "center",
                 flexShrink: 0
               }}
             >
-              <UserPlus size={22} />
+              <UserPlus size={20} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: "1.12rem", fontWeight: 700, color: "#0f172a" }}>
+              <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 700, color: "#0F172A" }}>
                 Invite to "{group.name}"
               </h3>
-              <p style={{ margin: "2px 0 0", fontSize: "0.82rem", color: "#64748b" }}>
-                Invite real registered users or share a secure WhatsApp link
+              <p style={{ margin: "2px 0 0", fontSize: "0.8rem", color: "#64748B" }}>
+                Invite a guest via WhatsApp link or select a registered user
               </p>
             </div>
           </div>
-          <button className="modal-close-btn" type="button" onClick={onClose}>
+          <button className="modal-close-btn" type="button" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
 
-        {/* Alerts */}
         {error && (
           <div className="auth-alert error" style={{ margin: "12px 20px 0", fontSize: "0.84rem" }}>
             <span>{error}</span>
@@ -250,17 +245,17 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
             style={{
               margin: "12px 20px 0",
               fontSize: "0.84rem",
-              color: "#0f766e",
-              background: "#f0fdf4",
+              color: "#0F766E",
+              background: "#F0FDF4",
               padding: "10px 14px",
               borderRadius: "10px",
-              border: "1px solid #bbf7d0",
+              border: "1px solid #BBF7D0",
               display: "flex",
               alignItems: "center",
               gap: "8px"
             }}
           >
-            <Check size={16} color="#16a34a" />
+            <Check size={16} color="#16A34A" />
             <span>{notice}</span>
           </div>
         )}
@@ -269,11 +264,27 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1.3fr 1fr 1fr",
+            gridTemplateColumns: "1.2fr 1.1fr 1fr",
             padding: "12px 20px 0",
             gap: "6px"
           }}
         >
+          <button
+            type="button"
+            onClick={() => setActiveTab("guest")}
+            style={{
+              padding: "8px 10px",
+              borderRadius: "10px",
+              border: "none",
+              fontSize: "0.8rem",
+              fontWeight: 600,
+              cursor: "pointer",
+              background: activeTab === "guest" ? "#172554" : "#F1F5F9",
+              color: activeTab === "guest" ? "#FFFFFF" : "#64748B",
+            }}
+          >
+            Invite Guest
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab("registered")}
@@ -281,32 +292,14 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
               padding: "8px 10px",
               borderRadius: "10px",
               border: "none",
-              fontSize: "0.82rem",
+              fontSize: "0.8rem",
               fontWeight: 600,
               cursor: "pointer",
-              background: activeTab === "registered" ? "#6366f1" : "#f1f5f9",
-              color: activeTab === "registered" ? "#ffffff" : "#64748b",
-              transition: "all 0.2s ease"
+              background: activeTab === "registered" ? "#4F46E5" : "#F1F5F9",
+              color: activeTab === "registered" ? "#FFFFFF" : "#64748B",
             }}
           >
-            Registered Users
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("link")}
-            style={{
-              padding: "8px 10px",
-              borderRadius: "10px",
-              border: "none",
-              fontSize: "0.82rem",
-              fontWeight: 600,
-              cursor: "pointer",
-              background: activeTab === "link" ? "#25D366" : "#f1f5f9",
-              color: activeTab === "link" ? "#ffffff" : "#64748b",
-              transition: "all 0.2s ease"
-            }}
-          >
-            WhatsApp Link
+            Registered
           </button>
           <button
             type="button"
@@ -315,51 +308,178 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
               padding: "8px 10px",
               borderRadius: "10px",
               border: "none",
-              fontSize: "0.82rem",
+              fontSize: "0.8rem",
               fontWeight: 600,
               cursor: "pointer",
-              background: activeTab === "pending" ? "#0f172a" : "#f1f5f9",
-              color: activeTab === "pending" ? "#ffffff" : "#64748b",
-              transition: "all 0.2s ease"
+              background: activeTab === "pending" ? "#0D9488" : "#F1F5F9",
+              color: activeTab === "pending" ? "#FFFFFF" : "#64748B",
             }}
           >
-            Pending ({existingInvites.length})
+            Status ({existingInvites.length})
           </button>
         </div>
 
-        {/* Modal Body */}
         <div className="modal-body" style={{ maxHeight: "60vh", overflowY: "auto", padding: "16px 20px" }}>
-          
-          {/* TAB 1: REAL REGISTERED USERS FROM DB */}
+          {/* TAB 1: INVITE GUEST FRIEND & WHATSAPP LINK */}
+          {activeTab === "guest" && (
+            <div>
+              <form onSubmit={handleInviteFriendSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+                <div>
+                  <label style={{ fontSize: "0.78rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
+                    Friend Name *
+                  </label>
+                  <div style={{ position: "relative" }}>
+                    <User size={15} color="#94A3B8" style={{ position: "absolute", left: "12px", top: "12px" }} />
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Chhotu"
+                      value={guestName}
+                      onChange={(e) => setGuestName(e.target.value)}
+                      style={{ width: "100%", padding: "10px 12px 10px 36px", borderRadius: "10px", border: "1px solid #CBD5E1", fontSize: "0.88rem" }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
+                      WhatsApp / Phone (Optional)
+                    </label>
+                    <div style={{ position: "relative" }}>
+                      <Phone size={15} color="#94A3B8" style={{ position: "absolute", left: "12px", top: "12px" }} />
+                      <input
+                        type="tel"
+                        placeholder="+91 9876543210"
+                        value={guestPhone}
+                        onChange={(e) => setGuestPhone(e.target.value)}
+                        style={{ width: "100%", padding: "10px 12px 10px 36px", borderRadius: "10px", border: "1px solid #CBD5E1", fontSize: "0.86rem" }}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 600, color: "#334155", display: "block", marginBottom: "4px" }}>
+                      Email (Optional)
+                    </label>
+                    <div style={{ position: "relative" }}>
+                      <Mail size={15} color="#94A3B8" style={{ position: "absolute", left: "12px", top: "12px" }} />
+                      <input
+                        type="email"
+                        placeholder="friend@example.com"
+                        value={guestEmail}
+                        onChange={(e) => setGuestEmail(e.target.value)}
+                        style={{ width: "100%", padding: "10px 12px 10px 36px", borderRadius: "10px", border: "1px solid #CBD5E1", fontSize: "0.86rem" }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={loading}
+                  style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
+                >
+                  <Send size={16} />
+                  <span>{loading ? "Generating Link..." : "Create Guest Invitation Link"}</span>
+                </button>
+              </form>
+
+              {createdGuestInvite && (
+                <div
+                  style={{
+                    marginTop: "16px",
+                    background: "#F0FDFA",
+                    border: "1px solid #99F6E4",
+                    borderRadius: "14px",
+                    padding: "14px",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
+                    <strong style={{ fontSize: "0.9rem", color: "#0F172A" }}>
+                      Share Link for {createdGuestInvite.invitee_name}
+                    </strong>
+                    <span style={{ fontSize: "0.72rem", fontWeight: 700, padding: "2px 8px", borderRadius: "10px", background: "#CCFBF1", color: "#0F766E" }}>
+                      Guest Invite
+                    </span>
+                  </div>
+
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                    <input
+                      type="text"
+                      readOnly
+                      value={formatShareUrl(createdGuestInvite.token)}
+                      style={{
+                        flex: "1 1 200px",
+                        fontSize: "0.8rem",
+                        padding: "8px 10px",
+                        background: "#FFFFFF",
+                        border: "1px solid #CBD5E1",
+                        borderRadius: "8px",
+                        color: "#334155"
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopyLink(createdGuestInvite.token)}
+                      className="secondary-button"
+                      style={{ padding: "8px 12px", fontSize: "0.8rem", display: "inline-flex", alignItems: "center", gap: "5px" }}
+                    >
+                      {copiedToken === createdGuestInvite.token ? <Check size={14} color="#16A34A" /> : <Copy size={14} />}
+                      <span>{copiedToken === createdGuestInvite.token ? "Copied" : "Copy"}</span>
+                    </button>
+
+                    <a
+                      href={getWhatsAppShareUrl(createdGuestInvite.token, createdGuestInvite.invitee_phone, createdGuestInvite.invitee_name)}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        background: "#16A34A",
+                        color: "#FFFFFF",
+                        padding: "8px 14px",
+                        borderRadius: "8px",
+                        fontSize: "0.82rem",
+                        fontWeight: 600,
+                        textDecoration: "none"
+                      }}
+                    >
+                      <MessageSquare size={15} />
+                      <span>Send via WhatsApp</span>
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: REAL REGISTERED USERS FROM DB */}
           {activeTab === "registered" && (
             <div>
-              {/* Search input */}
               <div style={{ position: "relative", marginBottom: "14px" }}>
-                <Search
-                  size={16}
-                  color="#94a3b8"
-                  style={{ position: "absolute", left: "12px", top: "12px" }}
-                />
+                <Search size={16} color="#94A3B8" style={{ position: "absolute", left: "12px", top: "12px" }} />
                 <input
                   type="text"
-                  placeholder="Search registered friends by name, email or phone..."
+                  placeholder="Search registered users by name, email or phone..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   style={{
                     width: "100%",
                     padding: "10px 12px 10px 38px",
                     borderRadius: "10px",
-                    border: "1.5px solid #e2e8f0",
-                    fontSize: "0.88rem",
+                    border: "1px solid #CBD5E1",
+                    fontSize: "0.86rem",
                     outline: "none"
                   }}
                 />
               </div>
 
-              {/* Friends List or Empty State */}
               {loadingFriends ? (
-                <div style={{ padding: "30px 0", textAlign: "center", color: "#64748b", fontSize: "0.88rem" }}>
-                  Searching registered friends in database...
+                <div style={{ padding: "30px 0", textAlign: "center", color: "#64748B", fontSize: "0.86rem" }}>
+                  Searching registered users...
                 </div>
               ) : eligibleFriends.length > 0 ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -372,8 +492,8 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
                         justifyContent: "space-between",
                         padding: "10px 14px",
                         borderRadius: "12px",
-                        background: "#f8fafc",
-                        border: "1px solid #e2e8f0",
+                        background: "#F8FAFC",
+                        border: "1px solid #E2E8F0",
                         gap: "12px"
                       }}
                     >
@@ -383,40 +503,22 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
                             width: "36px",
                             height: "36px",
                             borderRadius: "50%",
-                            background: "linear-gradient(135deg, #6366f1, #818cf8)",
-                            color: "#fff",
+                            background: "#172554",
+                            color: "#FFFFFF",
                             display: "grid",
                             placeItems: "center",
                             fontWeight: 700,
-                            fontSize: "0.85rem",
+                            fontSize: "0.84rem",
                             flexShrink: 0
                           }}
                         >
                           {friend.initials || "U"}
                         </div>
                         <div style={{ minWidth: 0 }}>
-                          <strong
-                            style={{
-                              display: "block",
-                              fontSize: "0.88rem",
-                              color: "#0f172a",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap"
-                            }}
-                          >
+                          <strong style={{ display: "block", fontSize: "0.88rem", color: "#0F172A" }}>
                             {friend.full_name}
                           </strong>
-                          <span
-                            style={{
-                              fontSize: "0.76rem",
-                              color: "#64748b",
-                              display: "block",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap"
-                            }}
-                          >
+                          <span style={{ fontSize: "0.76rem", color: "#64748B", display: "block" }}>
                             {friend.email} {friend.phone ? `• ${friend.phone}` : ""}
                           </span>
                         </div>
@@ -428,9 +530,8 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
                         disabled={invitingFriendId === friend.id}
                         className="primary-button"
                         style={{
-                          padding: "6px 14px",
+                          padding: "7px 14px",
                           fontSize: "0.8rem",
-                          minWidth: "auto",
                           borderRadius: "8px",
                           display: "inline-flex",
                           alignItems: "center",
@@ -445,267 +546,150 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
                   ))}
                 </div>
               ) : (
-                /* STRICT EMPTY STATE REQUIRED BY USER */
                 <div
                   style={{
-                    padding: "32px 16px",
+                    padding: "28px 16px",
                     textAlign: "center",
-                    background: "#f8fafc",
+                    background: "#F8FAFC",
                     borderRadius: "14px",
-                    border: "1.5px dashed #cbd5e1",
-                    margin: "10px 0"
+                    border: "1px dashed #CBD5E1",
                   }}
                 >
-                  <div
-                    style={{
-                      width: "48px",
-                      height: "48px",
-                      borderRadius: "50%",
-                      background: "#ede9fe",
-                      color: "#6366f1",
-                      display: "grid",
-                      placeItems: "center",
-                      margin: "0 auto 12px"
-                    }}
-                  >
-                    <Users size={24} />
-                  </div>
-                  <h4 style={{ margin: "0 0 6px", fontSize: "0.95rem", color: "#1e293b", fontWeight: 700 }}>
-                    No friends found. Share an invitation link to invite someone.
+                  <Users size={28} color="#4F46E5" style={{ margin: "0 auto 10px", opacity: 0.8 }} />
+                  <h4 style={{ margin: "0 0 6px", fontSize: "0.94rem", color: "#0F172A", fontWeight: 700 }}>
+                    No eligible registered users found
                   </h4>
-                  <p style={{ margin: "0 0 16px", fontSize: "0.82rem", color: "#64748b", maxWidth: "340px", marginInline: "auto" }}>
-                    Anyone you invite through WhatsApp can join in one tap or participate directly as a guest.
+                  <p style={{ margin: "0 0 14px", fontSize: "0.82rem", color: "#64748B" }}>
+                    Invite anyone directly using the Guest Invite tab and share their link on WhatsApp.
                   </p>
                   <button
                     type="button"
-                    onClick={() => setActiveTab("link")}
+                    onClick={() => setActiveTab("guest")}
                     className="primary-button"
-                    style={{
-                      padding: "8px 18px",
-                      fontSize: "0.84rem",
-                      background: "#25D366",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      boxShadow: "0 2px 8px rgba(37, 211, 102, 0.25)"
-                    }}
+                    style={{ padding: "8px 16px", fontSize: "0.82rem" }}
                   >
-                    <MessageSquare size={15} />
-                    <span>Open WhatsApp Share</span>
+                    Invite as Guest
                   </button>
                 </div>
               )}
             </div>
           )}
 
-          {/* TAB 2: WHATSAPP & UNIVERSAL SHARE LINK */}
-          {activeTab === "link" && (
-            <div>
-              <div
-                style={{
-                  background: "linear-gradient(135deg, rgba(37, 211, 102, 0.08), rgba(99, 102, 241, 0.08))",
-                  border: "1.5px solid rgba(37, 211, 102, 0.35)",
-                  borderRadius: "14px",
-                  padding: "16px",
-                  marginBottom: "16px"
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px" }}>
-                  <div
-                    style={{
-                      width: "34px",
-                      height: "34px",
-                      borderRadius: "50%",
-                      background: "#25D366",
-                      color: "#fff",
-                      display: "grid",
-                      placeItems: "center",
-                      flexShrink: 0
-                    }}
-                  >
-                    <MessageSquare size={18} />
-                  </div>
-                  <div>
-                    <strong style={{ fontSize: "0.95rem", color: "#0f172a", display: "block" }}>
-                      Instant WhatsApp Invitation
-                    </strong>
-                    <span style={{ fontSize: "0.78rem", color: "#64748b" }}>
-                      Receiver taps the link to view group details & join directly
-                    </span>
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", gap: "8px", alignItems: "center", marginTop: "12px", flexWrap: "wrap" }}>
-                  <input
-                    type="text"
-                    readOnly
-                    value={formatShareUrl(universalInvite?.token || "")}
-                    style={{
-                      flex: "1 1 200px",
-                      fontSize: "0.82rem",
-                      padding: "9px 12px",
-                      background: "#ffffff",
-                      border: "1px solid #cbd5e1",
-                      borderRadius: "8px",
-                      color: "#334155"
-                    }}
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => handleCopyLink(universalInvite?.token)}
-                    className="secondary-button"
-                    style={{
-                      padding: "9px 14px",
-                      minWidth: "auto",
-                      fontSize: "0.82rem",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px"
-                    }}
-                  >
-                    {copiedToken === universalInvite?.token ? <Check size={14} color="#16a34a" /> : <Copy size={14} />}
-                    <span>{copiedToken === universalInvite?.token ? "Copied!" : "Copy"}</span>
-                  </button>
-
-                  <a
-                    href={getWhatsAppShareUrl(universalInvite?.token || "")}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      background: "#25D366",
-                      color: "#ffffff",
-                      padding: "9px 16px",
-                      borderRadius: "8px",
-                      fontSize: "0.84rem",
-                      fontWeight: 700,
-                      textDecoration: "none",
-                      boxShadow: "0 2px 8px rgba(37, 211, 102, 0.25)"
-                    }}
-                  >
-                    <MessageSquare size={16} />
-                    <span>Send on WhatsApp</span>
-                  </a>
-                </div>
-              </div>
-
-              {/* Message Preview */}
-              <div style={{ background: "#f8fafc", padding: "12px 14px", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
-                <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "#475569", display: "block", marginBottom: "6px", textTransform: "uppercase" }}>
-                  WhatsApp Message Preview
-                </span>
-                <p style={{ margin: 0, fontSize: "0.82rem", color: "#334155", fontStyle: "italic", lineHeight: 1.5 }}>
-                  "Hey! {currentUser?.full_name || "A friend"} invited you to join the {group.name} group on Budget Buddy to share expenses and split balances.
-                  <br />
-                  <br />
-                  Join our group:
-                  <br />
-                  {formatShareUrl(universalInvite?.token || "...")}"
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: PENDING INVITATIONS FROM DATABASE */}
+          {/* TAB 3: INVITATIONS STATUS TRACKING */}
           {activeTab === "pending" && (
             <div>
               {existingInvites.length > 0 ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                   {existingInvites.map((inv) => {
-                    const waUrl = getWhatsAppShareUrl(inv.token, inv.invitee_phone);
+                    const waUrl = getWhatsAppShareUrl(inv.token, inv.invitee_phone, inv.invitee_name);
+                    const badgeStyle = getStatusBadgeStyle(inv.status);
                     return (
                       <div
                         key={inv.id}
                         style={{
                           padding: "12px 14px",
                           borderRadius: "12px",
-                          background: "#f8fafc",
-                          border: "1px solid #e2e8f0",
+                          background: "#F8FAFC",
+                          border: "1px solid #E2E8F0",
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "space-between",
+                          flexWrap: "wrap",
                           gap: "10px"
                         }}
                       >
                         <div>
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                            <strong style={{ fontSize: "0.88rem", color: "#0f172a" }}>
-                              {inv.invitee_name || inv.invitee_email || inv.invitee_phone || "Friend via Share Link"}
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                            <strong style={{ fontSize: "0.88rem", color: "#0F172A" }}>
+                              {inv.invitee_name || inv.invitee_email || inv.invitee_phone || "Invited Friend"}
                             </strong>
                             <span
                               style={{
                                 padding: "2px 8px",
                                 borderRadius: "10px",
-                                fontSize: "0.72rem",
-                                fontWeight: 600,
-                                background: inv.status === "accepted" ? "#dcfce7" : "#fef3c7",
-                                color: inv.status === "accepted" ? "#15803d" : "#b45309"
+                                fontSize: "0.7rem",
+                                fontWeight: 700,
+                                textTransform: "capitalize",
+                                background: badgeStyle.bg,
+                                color: badgeStyle.color
                               }}
                             >
                               {inv.status}
                             </span>
+                            <span
+                              style={{
+                                padding: "2px 7px",
+                                borderRadius: "10px",
+                                fontSize: "0.68rem",
+                                fontWeight: 600,
+                                background: inv.is_guest ? "#EEF2FF" : "#F0FDFA",
+                                color: inv.is_guest ? "#4F46E5" : "#0D9488"
+                              }}
+                            >
+                              {inv.is_guest ? "Guest" : "Registered"}
+                            </span>
                           </div>
-                          <span style={{ fontSize: "0.76rem", color: "#64748b", display: "block", marginTop: "2px" }}>
-                            Created: {inv.created_at} • By {inv.invited_by_name}
+                          <span style={{ fontSize: "0.75rem", color: "#64748B", display: "block", marginTop: "3px" }}>
+                            Membership: <strong>{inv.membership_status === "active" ? "Active Member" : inv.membership_status === "declined" ? "Declined" : "Not Joined"}</strong> • Sent {inv.created_at}
                           </span>
                         </div>
 
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                          <a
-                            href={waUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{
-                              padding: "6px 10px",
-                              borderRadius: "6px",
-                              background: "#25D366",
-                              color: "#fff",
-                              fontSize: "0.76rem",
-                              fontWeight: 600,
-                              textDecoration: "none",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "4px"
-                            }}
-                          >
-                            <MessageSquare size={13} />
-                            <span>Share</span>
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => handleRevokeInvite(inv.id)}
-                            style={{
-                              background: "none",
-                              border: "none",
-                              color: "#ef4444",
-                              cursor: "pointer",
-                              padding: "6px"
-                            }}
-                            title="Cancel Invitation"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
+                        {inv.status === "pending" && (
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyLink(inv.token)}
+                              className="secondary-button"
+                              style={{ padding: "5px 9px", fontSize: "0.74rem", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                            >
+                              {copiedToken === inv.token ? <Check size={12} color="#16A34A" /> : <Copy size={12} />}
+                              <span>{copiedToken === inv.token ? "Copied" : "Copy"}</span>
+                            </button>
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{
+                                padding: "6px 10px",
+                                borderRadius: "6px",
+                                background: "#16A34A",
+                                color: "#FFFFFF",
+                                fontSize: "0.74rem",
+                                fontWeight: 600,
+                                textDecoration: "none",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px"
+                              }}
+                            >
+                              <MessageSquare size={12} />
+                              <span>WhatsApp</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeInvite(inv.id)}
+                              style={{ background: "none", border: "none", color: "#EF4444", cursor: "pointer", padding: "5px" }}
+                              title="Cancel Invitation"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
               ) : (
-                <div style={{ padding: "30px 0", textAlign: "center", color: "#64748b", fontSize: "0.88rem" }}>
-                  <Clock size={28} style={{ margin: "0 auto 8px", opacity: 0.5 }} />
-                  <div>No pending invitations for this group.</div>
+                <div style={{ padding: "30px 0", textAlign: "center", color: "#64748B", fontSize: "0.86rem" }}>
+                  <Clock size={26} style={{ margin: "0 auto 8px", opacity: 0.5 }} />
+                  <div>No invitations sent for this group yet.</div>
                 </div>
               )}
             </div>
           )}
-
         </div>
 
-        {/* Footer */}
-        <div className="modal-footer" style={{ padding: "14px 20px", borderTop: "1px solid #f1f5f9" }}>
+        <div className="modal-footer" style={{ padding: "12px 20px", borderTop: "1px solid #F1F5F9" }}>
           <button type="button" className="secondary-button" onClick={onClose} style={{ width: "100%" }}>
             Done
           </button>

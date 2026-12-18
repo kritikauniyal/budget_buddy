@@ -10,7 +10,9 @@ import {
   Users,
   PieChart,
   ChevronDown,
-  ShieldCheck
+  ShieldCheck,
+  Sun,
+  Moon
 } from "lucide-react";
 
 export default function Topbar({
@@ -25,9 +27,25 @@ export default function Topbar({
   onNavigate
 }) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [isDark, setIsDark] = useState(() => localStorage.getItem("budget_buddy_theme") === "dark");
   const dropdownRef = useRef(null);
 
-  // Close dropdown when clicking outside or pressing Escape
+  const isGuest = Boolean(user?.is_guest);
+
+  useEffect(() => {
+    if (isDark) {
+      document.body.classList.add("dark-mode");
+    } else {
+      document.body.classList.remove("dark-mode");
+    }
+  }, [isDark]);
+
+  const toggleTheme = () => {
+    const next = !isDark;
+    setIsDark(next);
+    localStorage.setItem("budget_buddy_theme", next ? "dark" : "light");
+  };
+
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
@@ -49,31 +67,36 @@ export default function Topbar({
   }, []);
 
   const getPageSubtitle = (page) => {
+    if (isGuest && page === "Groups") {
+      return "View shared expenses, member balances, and settlements for your groups.";
+    }
     switch (page) {
       case "Dashboard":
-        return "Welcome back! Here's your complete money overview.";
+        return "Real-time overview of balances, cash flow, budgets, and shared groups.";
       case "Groups":
-        return "Split shared expenses with friends, trips, or roommates.";
+        return "Split shared expenses, track who owes whom, and settle balances.";
       case "Income":
-        return "Track your salary, freelance earnings, and cash inflows.";
+        return "Track salary, freelance earnings, and incoming cash flows.";
       case "Expenses":
-        return "Log your daily spending and keep receipts organized.";
+        return "Log daily spending with categories and receipt attachments.";
       case "Transactions":
-        return "Your complete history of money in and money out.";
+        return "Complete ledger of personal inflows and outflows.";
       case "Categories":
-        return "Organize your money with custom tags, colors, and icons.";
+        return "Manage custom expense and income categories.";
       case "Budgets":
-        return "Set spending limits and get alerts before you overspend.";
+        return "Set monthly limits and track budget utilization.";
+      case "Recurring":
+        return "Stay ahead of upcoming recurring bills and subscriptions.";
       case "Reports":
-        return "Download spending statements and financial summaries.";
+        return "Export spending statements and category breakdowns.";
       case "Group Inbox":
-        return "Review and approve shared expenses from your groups.";
+        return "Review and approve shared expense submissions.";
       case "Notifications":
-        return "Helpful budget alerts and shared expense updates.";
+        return "Budget alerts, invitations, and group expense activity.";
       case "Profile":
-        return "Manage your personal account and security settings.";
+        return "Manage your account, appearance, and security settings.";
       default:
-        return "Smart, simple money management for everyday life.";
+        return "Personal finance and shared group expense management.";
     }
   };
 
@@ -92,34 +115,37 @@ export default function Topbar({
   };
 
   const isOnline = backend?.status === "success";
+  const displayEmail =
+    isGuest && user?.email?.endsWith("@guest.budgetbuddy.local")
+      ? "Guest Access"
+      : user?.email || "";
 
   return (
     <header className="topbar">
-      {/* Topbar Left: Page title and subtitle */}
       <div className="topbar-left">
         <button
+          type="button"
           className="mobile-menu"
           onClick={onOpenSidebar}
           aria-label="Open Navigation Menu"
         >
-          <Menu size={22} />
+          <Menu size={21} />
         </button>
 
         <div className="topbar-title-group">
           <div className="topbar-tagline-row">
             <span className="topbar-brand-tag">Budget Buddy</span>
             <span className="topbar-slash">/</span>
-            <span className="topbar-current-tag">{activePage}</span>
+            <span className="topbar-current-tag">{activePage === "Notifications" ? "Activity" : activePage}</span>
           </div>
-          <h1>{activePage}</h1>
+          <h1>{activePage === "Notifications" ? "Activity" : activePage}</h1>
           <p>{getPageSubtitle(activePage)}</p>
         </div>
       </div>
 
-      {/* Topbar Right: Actions and User Dropdown */}
       <div className="topbar-actions">
-        {/* Refresh Button (desktop) */}
         <button
+          type="button"
           className="icon-button topbar-action-btn desktop-only-action"
           title="Refresh Data"
           onClick={onRefresh}
@@ -128,28 +154,39 @@ export default function Topbar({
           <RefreshCw size={17} className={isRefreshing ? "spin-icon" : ""} />
         </button>
 
-        {/* Quick Search (desktop) */}
+        {!isGuest && (
+          <button
+            type="button"
+            className="icon-button topbar-action-btn desktop-only-action"
+            title="Search Transactions"
+            aria-label="Search Transactions"
+            onClick={() => handleNav("Transactions")}
+          >
+            <Search size={17} />
+          </button>
+        )}
+
         <button
-          className="icon-button topbar-action-btn desktop-only-action"
-          title="Search Transactions"
-          aria-label="Search Transactions"
-          onClick={() => handleNav("Transactions")}
+          type="button"
+          className="icon-button topbar-action-btn"
+          title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          aria-label={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          onClick={toggleTheme}
         >
-          <Search size={18} />
+          {isDark ? <Sun size={17} /> : <Moon size={17} />}
         </button>
 
-        {/* Notifications */}
         <button
+          type="button"
           className="icon-button topbar-action-btn notification"
-          title="Notifications"
-          aria-label="Notifications"
+          title="Activity & Notifications"
+          aria-label="Activity & Notifications"
           onClick={() => handleNav("Notifications")}
         >
-          <Bell size={18} />
+          <Bell size={17} />
           <span className="notification-dot" />
         </button>
 
-        {/* User Account / Avatar Dropdown */}
         {user ? (
           <div className="user-dropdown-wrapper" ref={dropdownRef}>
             <button
@@ -158,7 +195,7 @@ export default function Topbar({
               onClick={() => setDropdownOpen(!dropdownOpen)}
               aria-expanded={dropdownOpen}
               aria-haspopup="true"
-              title="User Account Menu"
+              title="Account Menu"
             >
               <div className="avatar top-avatar">
                 {user.full_name ? user.full_name.charAt(0).toUpperCase() : "U"}
@@ -166,7 +203,7 @@ export default function Topbar({
 
               <div className="user-trigger-info">
                 <span className="user-trigger-name">{user.full_name || "User"}</span>
-                <span className="user-trigger-sub">Personal</span>
+                <span className="user-trigger-sub">{isGuest ? "Guest Access" : "Personal"}</span>
               </div>
 
               <ChevronDown
@@ -175,27 +212,24 @@ export default function Topbar({
               />
             </button>
 
-            {/* Dropdown Menu Modal/Card */}
             {dropdownOpen && (
               <div className="topbar-user-dropdown" role="menu">
-                {/* User Header Details */}
                 <div className="dropdown-user-header">
                   <div className="avatar dropdown-avatar-lg">
                     {user.full_name ? user.full_name.charAt(0).toUpperCase() : "U"}
                   </div>
                   <div className="dropdown-user-meta">
                     <strong>{user.full_name || "User"}</strong>
-                    <span className="dropdown-user-email">{user.email}</span>
+                    <span className="dropdown-user-email">{displayEmail}</span>
                     <span className="dropdown-badge-verified">
                       <ShieldCheck size={12} />
-                      Active Member
+                      {isGuest ? "Guest Member" : "Verified Account"}
                     </span>
                   </div>
                 </div>
 
                 <div className="dropdown-divider" />
 
-                {/* Navigation Items */}
                 <div className="dropdown-items-group">
                   <button
                     type="button"
@@ -207,8 +241,8 @@ export default function Topbar({
                       <User size={16} />
                     </div>
                     <div className="item-text-box">
-                      <strong>My Profile</strong>
-                      <span>Account settings & security</span>
+                      <strong>{isGuest ? "Guest Profile" : "My Profile"}</strong>
+                      <span>Account preferences & security</span>
                     </div>
                   </button>
 
@@ -222,25 +256,27 @@ export default function Topbar({
                       <Users size={16} />
                     </div>
                     <div className="item-text-box">
-                      <strong>Group Expenses</strong>
-                      <span>Shared trips, roommates & bills</span>
+                      <strong>{isGuest ? "My Groups" : "Group Expenses"}</strong>
+                      <span>Shared expenses & balances</span>
                     </div>
                   </button>
 
-                  <button
-                    type="button"
-                    className="dropdown-menu-item"
-                    onClick={() => handleNav("Budgets")}
-                    role="menuitem"
-                  >
-                    <div className="item-icon-box">
-                      <PieChart size={16} />
-                    </div>
-                    <div className="item-text-box">
-                      <strong>Budgets & Limits</strong>
-                      <span>Track category spending limits</span>
-                    </div>
-                  </button>
+                  {!isGuest && (
+                    <button
+                      type="button"
+                      className="dropdown-menu-item"
+                      onClick={() => handleNav("Budgets")}
+                      role="menuitem"
+                    >
+                      <div className="item-icon-box">
+                        <PieChart size={16} />
+                      </div>
+                      <div className="item-text-box">
+                        <strong>Budgets & Limits</strong>
+                        <span>Monthly spending controls</span>
+                      </div>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -252,15 +288,14 @@ export default function Topbar({
                       <Bell size={16} />
                     </div>
                     <div className="item-text-box">
-                      <strong>Notifications</strong>
-                      <span>System alerts & activity</span>
+                      <strong>Activity</strong>
+                      <span>Alerts & group updates</span>
                     </div>
                   </button>
                 </div>
 
                 <div className="dropdown-divider" />
 
-                {/* Sign Out Action */}
                 <div className="dropdown-footer">
                   <button
                     type="button"
@@ -269,12 +304,12 @@ export default function Topbar({
                     role="menuitem"
                   >
                     <LogOut size={16} />
-                    <span>Sign Out of Budget Buddy</span>
+                    <span>Sign Out</span>
                   </button>
 
                   <div className="dropdown-sync-status">
                     <span className={`status-dot ${isOnline ? "pulsing" : ""}`} />
-                    <span>{isOnline ? "FastAPI & MySQL Connected" : "Connecting..."}</span>
+                    <span>{isOnline ? "Connected" : "Connecting..."}</span>
                   </div>
                 </div>
               </div>
@@ -282,11 +317,12 @@ export default function Topbar({
           </div>
         ) : (
           <button
+            type="button"
             className="primary-button topbar-login-btn"
             onClick={onOpenAuth}
           >
             <LogIn size={16} />
-            <span>Sign In / Register</span>
+            <span>Sign In</span>
           </button>
         )}
       </div>

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.database import get_db
@@ -9,6 +9,7 @@ from app.models.models import (
     Group,
     GroupMember,
     GroupInvitation,
+    GuestSession,
     Notification
 )
 from app.schemas.schemas import (
@@ -23,7 +24,14 @@ from app.schemas.schemas import (
 )
 import secrets
 import datetime
-from app.utils.security import hash_password, verify_password, create_access_token
+from app.utils.security import (
+    hash_password,
+    verify_password,
+    create_access_token,
+    hash_token,
+    clear_guest_session_cookie,
+    GUEST_COOKIE_NAME,
+)
 from app.dependencies.auth import get_current_user
 from app.routers.dashboard import DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES
 
@@ -31,7 +39,8 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication & Profile"])
 
 
 @router.post("/register", response_model=TokenResponse)
-def register(user_in: UserCreate, db: Session = Depends(get_db)):
+def register(user_in: UserCreate, request: Request, response: Response, db: Session = Depends(get_db)):
+    clear_guest_session_cookie(response, request)
     # Check if user already exists
     existing = db.query(User).filter(User.email == user_in.email.lower().strip()).first()
     if existing:
@@ -115,9 +124,9 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(credentials: UserLogin, db: Session = Depends(get_db)):
+def login(credentials: UserLogin, request: Request, response: Response, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == credentials.email.lower().strip()).first()
-    if not user or not verify_password(credentials.password, user.hashed_password):
+    if not user or user.is_guest or not verify_password(credentials.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -127,6 +136,7 @@ def login(credentials: UserLogin, db: Session = Depends(get_db)):
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Account is deactivated")
 
+    clear_guest_session_cookie(response, request)
     access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
 
     return TokenResponse(
@@ -134,6 +144,20 @@ def login(credentials: UserLogin, db: Session = Depends(get_db)):
         token_type="bearer",
         user=user
     )
+
+
+@router.post("/logout")
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Revokes active HTTP-only guest session (if present) and clears cookie."""
+    raw_cookie = request.cookies.get(GUEST_COOKIE_NAME)
+    if raw_cookie:
+        token_hash = hash_token(raw_cookie.strip())
+        gs = db.query(GuestSession).filter(GuestSession.session_token_hash == token_hash).first()
+        if gs:
+            gs.is_revoked = True
+            db.commit()
+    clear_guest_session_cookie(response, request)
+    return {"success": True, "message": "Signed out cleanly"}
 
 
 @router.get("/me", response_model=UserOut)

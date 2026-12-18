@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from "react";
 import {
-  Wallet,
   LayoutDashboard,
   TrendingUp,
   Receipt,
-  History,
+  ArrowLeftRight,
   Tags,
-  PieChart as BudgetIcon,
+  PieChart,
   BarChart3,
   Users,
   Bell,
@@ -16,15 +15,21 @@ import {
   X,
   ChevronDown,
   ChevronRight,
-  Repeat
+  Repeat,
+  Inbox,
+  PanelLeftClose,
+  PanelLeftOpen
 } from "lucide-react";
 import api from "../../services/api";
+import BudgetBuddyLogo from "../common/BudgetBuddyLogo";
 
 export default function Sidebar({
   activePage,
-  setActivePage,
+  onNavigate,
   sidebarOpen,
   setSidebarOpen,
+  collapsed = false,
+  onToggleCollapse,
   user,
   onLogout,
   onOpenAuth,
@@ -34,50 +39,64 @@ export default function Sidebar({
   const [groups, setGroups] = useState([]);
   const [groupsDropdownOpen, setGroupsDropdownOpen] = useState(false);
 
-  // Fetch user groups for the Groups dropdown
+  const isGuest = Boolean(user?.is_guest);
+
   useEffect(() => {
     if (user) {
       api.getGroups()
         .then((data) => setGroups(data || []))
         .catch((err) => console.warn("Sidebar could not load groups:", err));
+    } else {
+      setGroups([]);
     }
   }, [user, activePage]);
 
-  const menuItems = [
+  const fullMenuItems = [
     { id: "Dashboard", title: "Dashboard", icon: LayoutDashboard },
-    {
-      id: "Groups",
-      title: "Groups",
-      icon: Users,
-      hasDropdown: true
-    },
+    { id: "Groups", title: "Groups", icon: Users, hasDropdown: true },
     { id: "Income", title: "Income", icon: TrendingUp },
     { id: "Expenses", title: "Expenses", icon: Receipt },
-    { id: "Transactions", title: "Transactions", icon: History },
+    { id: "Transactions", title: "Transactions", icon: ArrowLeftRight },
     { id: "Categories", title: "Categories", icon: Tags },
-    { id: "Budgets", title: "Budgets", icon: BudgetIcon },
+    { id: "Budgets", title: "Budgets", icon: PieChart },
     { id: "Recurring", title: "Recurring Bills", icon: Repeat },
     { id: "Reports", title: "Reports", icon: BarChart3 },
-    { id: "Group Inbox", title: "Group Inbox", icon: Users },
-    { id: "Notifications", title: "Notifications", icon: Bell },
+    { id: "Group Inbox", title: "Group Inbox", icon: Inbox },
+    { id: "Notifications", title: "Activity", icon: Bell },
     { id: "Profile", title: "Profile", icon: User },
   ];
 
+  const guestMenuItems = [
+    { id: "Groups", title: "My Groups", icon: Users, hasDropdown: true },
+    { id: "Notifications", title: "Activity", icon: Bell },
+    { id: "Profile", title: "Guest Profile", icon: User },
+  ];
+
+  const menuItems = isGuest ? guestMenuItems : fullMenuItems;
+
   const handleGroupsMenuClick = () => {
-    setActivePage("Groups");
+    if (collapsed && onToggleCollapse) {
+      onToggleCollapse();
+    }
+    onNavigate("Groups");
     if (onSelectGroup) {
       onSelectGroup(null);
     }
-    setGroupsDropdownOpen(!groupsDropdownOpen);
+    setGroupsDropdownOpen((prev) => !prev);
   };
 
   const handleSelectGroupItem = (grpId) => {
-    setActivePage("Groups");
     if (onSelectGroup) {
       onSelectGroup(grpId);
     }
+    onNavigate("Groups");
     setSidebarOpen(false);
   };
+
+  const displayEmail =
+    isGuest && user?.email?.endsWith("@guest.budgetbuddy.local")
+      ? "Guest Access"
+      : user?.email || "";
 
   return (
     <>
@@ -85,21 +104,40 @@ export default function Sidebar({
         <div
           className="mobile-overlay"
           onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
         />
       )}
 
-      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+      <aside
+        className={`sidebar ${sidebarOpen ? "sidebar-open" : ""} ${collapsed ? "collapsed" : ""}`}
+        aria-label="Primary Navigation"
+      >
         <div className="brand">
-          <div className="brand-icon">
-            <Wallet size={24} />
-          </div>
+          {collapsed ? (
+            <BudgetBuddyLogo variant="icon" size={34} theme="dark" />
+          ) : (
+            <BudgetBuddyLogo
+              variant="full"
+              size={34}
+              theme="dark"
+              subtitle={isGuest ? "Guest Workspace" : "FinTech Manager"}
+            />
+          )}
 
-          <div>
-            <h2>Budget Buddy</h2>
-            <span>Smart Finance Manager</span>
-          </div>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              className="desktop-collapse-btn"
+              onClick={onToggleCollapse}
+              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            </button>
+          )}
 
           <button
+            type="button"
             className="mobile-close"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close Navigation"
@@ -108,7 +146,11 @@ export default function Sidebar({
           </button>
         </div>
 
-        <div className="nav-label">MAIN NAVIGATION</div>
+        {!collapsed && (
+          <div className="nav-label">
+            {isGuest ? "GUEST ACCESS" : "WORKSPACE"}
+          </div>
+        )}
 
         <nav className="navigation">
           {menuItems.map((item) => {
@@ -122,21 +164,23 @@ export default function Sidebar({
                     type="button"
                     className={`nav-item ${isActive ? "active" : ""}`}
                     onClick={handleGroupsMenuClick}
+                    title={collapsed ? item.title : undefined}
                   >
-                    <Icon size={19} />
-                    <span style={{ flex: 1, textAlign: "left" }}>{item.title}</span>
-
-                    {groupsDropdownOpen ? (
-                      <ChevronDown size={16} style={{ color: "#a8abc3" }} />
-                    ) : (
-                      <ChevronRight size={16} style={{ color: "#a8abc3" }} />
+                    <Icon size={18} strokeWidth={isActive ? 2.2 : 1.9} />
+                    {!collapsed && (
+                      <>
+                        <span style={{ flex: 1, textAlign: "left" }}>{item.title}</span>
+                        {groupsDropdownOpen ? (
+                          <ChevronDown size={15} />
+                        ) : (
+                          <ChevronRight size={15} />
+                        )}
+                      </>
                     )}
                   </button>
 
-                  {/* SUBMENU: Groups Dropdown List */}
-                  {groupsDropdownOpen && (
+                  {!collapsed && groupsDropdownOpen && (
                     <div className="sidebar-submenu">
-                      {/* All Item */}
                       <button
                         type="button"
                         className={`sidebar-subitem ${isActive && selectedGroupId === null ? "active" : ""}`}
@@ -144,14 +188,11 @@ export default function Sidebar({
                       >
                         <div className="sidebar-subitem-label">
                           <span className="sidebar-subitem-dot" />
-                          <span>All</span>
+                          <span>All Groups</span>
                         </div>
-                        <span style={{ fontSize: "10px", color: "#8588a5" }}>
-                          {groups.length}
-                        </span>
+                        <span className="sidebar-subitem-count">{groups.length}</span>
                       </button>
 
-                      {/* Each Dynamic Group Name */}
                       {groups.map((grp) => (
                         <button
                           key={grp.id}
@@ -164,16 +205,12 @@ export default function Sidebar({
                             <span className="sidebar-subitem-dot" />
                             <span>{grp.name}</span>
                           </div>
-                          <span style={{ fontSize: "10px", color: "#8588a5" }}>
-                            {grp.group_type}
-                          </span>
+                          <span className="sidebar-subitem-count">{grp.group_type}</span>
                         </button>
                       ))}
 
                       {groups.length === 0 && (
-                        <div style={{ padding: "6px 10px", fontSize: "11px", color: "#8588a5" }}>
-                          No groups created yet
-                        </div>
+                        <div className="sidebar-submenu-empty">No groups joined yet</div>
                       )}
                     </div>
                   )}
@@ -187,16 +224,13 @@ export default function Sidebar({
                 type="button"
                 className={`nav-item ${isActive ? "active" : ""}`}
                 onClick={() => {
-                  setActivePage(item.id);
+                  onNavigate(item.id);
                   setSidebarOpen(false);
                 }}
+                title={collapsed ? item.title : undefined}
               >
-                <Icon size={19} />
-                <span>{item.title}</span>
-
-                {item.badge > 0 && (
-                  <span className="nav-count">{item.badge}</span>
-                )}
+                <Icon size={18} strokeWidth={isActive ? 2.2 : 1.9} />
+                {!collapsed && <span>{item.title}</span>}
               </button>
             );
           })}
@@ -206,25 +240,33 @@ export default function Sidebar({
           {user ? (
             <>
               <button
+                type="button"
                 className="nav-item logout-btn"
-                onClick={onLogout}
+                onClick={() => {
+                  setSidebarOpen(false);
+                  onLogout();
+                }}
+                title={collapsed ? "Sign Out" : undefined}
               >
-                <LogOut size={19} />
-                <span>Logout</span>
+                <LogOut size={18} strokeWidth={1.9} />
+                {!collapsed && <span>Sign Out</span>}
               </button>
 
-              <div className="profile">
+              <div className="profile" title={user.full_name || "User"}>
                 <div className="avatar">
                   {user.full_name ? user.full_name.charAt(0).toUpperCase() : "U"}
                 </div>
-                <div className="profile-info">
-                  <strong>{user.full_name || "User"}</strong>
-                  <span>{user.email}</span>
-                </div>
+                {!collapsed && (
+                  <div className="profile-info">
+                    <strong>{user.full_name || "User"}</strong>
+                    <span>{displayEmail}</span>
+                  </div>
+                )}
               </div>
             </>
           ) : (
             <button
+              type="button"
               className="primary-button sidebar-signin-btn"
               onClick={() => {
                 setSidebarOpen(false);
@@ -232,7 +274,7 @@ export default function Sidebar({
               }}
             >
               <LogIn size={18} />
-              <span>Sign In / Register</span>
+              {!collapsed && <span>Sign In</span>}
             </button>
           )}
         </div>

@@ -17,12 +17,13 @@ import ProfilePage from "./pages/Profile/ProfilePage";
 import AuthPage from "./pages/Auth/AuthPage";
 import OnboardingModal from "./components/onboarding/OnboardingModal";
 import InvitePreviewSheet from "./components/invitations/InvitePreviewSheet";
+import BudgetBuddyLogo from "./components/common/BudgetBuddyLogo";
 import api from "./services/api";
 import { confirmAction } from "./utils/swal";
 import "./App.css";
 
 function MainApp() {
-  const { user, logout, isAuthenticated, loading: authLoading } = useAuth();
+  const { user, logout, isAuthenticated, loading: authLoading, sessionExpired } = useAuth();
   const [activePage, setActivePage] = useState("Dashboard");
   const [backend, setBackend] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -43,9 +44,16 @@ function MainApp() {
   const [spendingData, setSpendingData] = useState([]);
   const [categoryData, setCategoryData] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [recurringBills, setRecurringBills] = useState([]);
+  const [userGroups, setUserGroups] = useState([]);
 
   // Invitation Flow State
   const [pendingInvite, setPendingInvite] = useState(null);
+  const [inviteError, setInviteError] = useState("");
+  const [forceAuthMode, setForceAuthMode] = useState(null);
+  const [guestRecoveryCode, setGuestRecoveryCode] = useState(() =>
+    sessionStorage.getItem("budget_buddy_guest_recovery_code") || ""
+  );
 
   // Check URL invitation token or stored pending invitation
   useEffect(() => {
@@ -57,21 +65,46 @@ function MainApp() {
       api.inspectInvitation(token)
         .then((data) => {
           setPendingInvite(data);
+          setInviteError("");
         })
         .catch((err) => {
           console.warn("Could not inspect invitation:", err);
           localStorage.removeItem("budget_buddy_pending_invite");
+          if (match && match[1]) {
+            setInviteError(err.message || "This invitation link is invalid or has expired.");
+          }
         });
     }
 
-    if (isAuthenticated) {
-      // Check onboarding state
-      const seen = localStorage.getItem("budget_buddy_onboarding_done");
-      if (!seen) {
-        setShowOnboarding(true);
+    if (isAuthenticated && user) {
+      if (user.is_guest) {
+        // Guests go straight to their Groups dashboard, never onboarding or personal finance
+        setShowOnboarding(false);
+        setActivePage((prev) =>
+          ["Groups", "Notifications", "Profile"].includes(prev) ? prev : "Groups"
+        );
+      } else {
+        const seen = localStorage.getItem("budget_buddy_onboarding_done");
+        if (!seen) {
+          setShowOnboarding(true);
+        }
       }
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, user]);
+
+  // If a returning guest opens the site directly with a valid cookie session, open their joined group(s) directly
+  useEffect(() => {
+    if (isAuthenticated && user?.is_guest && !selectedGroupId && !pendingInvite) {
+      api.getGroups()
+        .then((grps) => {
+          if (grps && grps.length === 1) {
+            setSelectedGroupId(grps[0].id);
+            setGroupInitialTab("expenses");
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isAuthenticated, user?.is_guest, selectedGroupId, pendingInvite]);
 
   const loadData = async () => {
     setIsRefreshing(true);
@@ -80,7 +113,11 @@ function MainApp() {
       setBackend(health);
 
       if (isAuthenticated) {
-        const dash = await api.getDashboard(period, startDate, endDate);
+        const [dash, grps, rec] = await Promise.all([
+          user?.is_guest ? Promise.resolve(null) : api.getDashboard(period, startDate, endDate),
+          api.getGroups().catch(() => []),
+          user?.is_guest ? Promise.resolve([]) : api.getRecurringExpenses().catch(() => []),
+        ]);
         if (dash) {
           setDashboardSummary(dash.summary || {});
           setStats(dash.stats || []);
@@ -88,6 +125,8 @@ function MainApp() {
           setCategoryData(dash.categoryData || []);
           setTransactions(dash.transactions || []);
         }
+        setUserGroups(grps || []);
+        setRecurringBills(rec || []);
       }
     } catch (err) {
       console.warn("API request failed:", err);
@@ -116,14 +155,15 @@ function MainApp() {
 
   const handleLogout = async () => {
     const isConfirmed = await confirmAction({
-      title: "Log Out?",
-      text: "Are you sure you want to log out of Budget Buddy?",
-      confirmButtonText: "Yes, log out",
-      confirmButtonColor: "#6366f1",
+      title: "Sign Out?",
+      text: "Are you sure you want to sign out of Budget Buddy?",
+      confirmButtonText: "Yes, sign out",
+      confirmButtonColor: "#172554",
       icon: "question"
     });
     if (isConfirmed) {
-      logout();
+      await logout();
+      setSelectedGroupId(null);
       setActivePage("Dashboard");
     }
   };
@@ -144,11 +184,12 @@ function MainApp() {
   if (authLoading) {
     return (
       <div className="auth-page-container">
-        <div style={{ textAlign: "center", color: "#ffffff" }}>
-          <div className="auth-brand-icon spin-icon" style={{ margin: "0 auto 16px" }}>
-            💰
+        <div style={{ textAlign: "center" }}>
+          <div style={{ margin: "0 auto 14px", display: "inline-flex" }}>
+            <BudgetBuddyLogo variant="icon" size={52} theme="dark" />
           </div>
-          <h3>Loading Budget Buddy...</h3>
+          <h3 style={{ color: "#0F172A", margin: "0 0 4px", fontSize: "1.1rem" }}>Loading Budget Buddy</h3>
+          <p style={{ color: "#64748B", margin: 0, fontSize: "0.86rem" }}>Verifying your session...</p>
         </div>
       </div>
     );
@@ -156,6 +197,9 @@ function MainApp() {
 
   const handleInviteJoinSuccess = (res) => {
     setPendingInvite(null);
+    if (res.recovery_code) {
+      setGuestRecoveryCode(res.recovery_code);
+    }
     setSelectedGroupId(res.group_id);
     setGroupInitialTab("expenses");
     setActivePage("Groups");
@@ -173,37 +217,109 @@ function MainApp() {
 
   const handleInviteClose = () => {
     setPendingInvite(null);
+    setInviteError("");
     localStorage.removeItem("budget_buddy_pending_invite");
     window.history.replaceState({}, document.title, window.location.pathname.replace(/\/invite\/[a-zA-Z0-9_-]+/, "/"));
   };
 
-  // If not logged in and no pending invite to preview, show AuthPage
+  // Unauthenticated state with an invalid/expired invitation URL
+  if (!isAuthenticated && inviteError && !pendingInvite) {
+    return (
+      <div className="auth-page-container">
+        <div className="auth-card" style={{ textAlign: "center" }}>
+          <h2 style={{ margin: "0 0 8px", color: "#0f172a" }}>Invitation Unavailable</h2>
+          <p style={{ color: "#64748b", marginBottom: "20px", fontSize: "0.92rem" }}>{inviteError}</p>
+          <button
+            type="button"
+            className="primary-button"
+            style={{ width: "100%" }}
+            onClick={() => {
+              setInviteError("");
+              window.history.replaceState({}, document.title, "/");
+            }}
+          >
+            Go to Budget Buddy
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Unauthenticated guest viewing direct invitation welcome screen (no login/registration wall!)
+  if (!isAuthenticated && pendingInvite) {
+    return (
+      <div className="auth-page-container" style={{ background: "linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%)" }}>
+        <InvitePreviewSheet
+          invite={pendingInvite}
+          onJoinSuccess={handleInviteJoinSuccess}
+          onOpenGroup={handleInviteOpenGroup}
+          onClose={handleInviteClose}
+          onOpenRestore={() => {
+            setPendingInvite(null);
+            setForceAuthMode("guest_restore");
+          }}
+        />
+      </div>
+    );
+  }
+
+  // If not logged in and no pending invite to preview, show AuthPage (with Guest Restore option)
   if (!isAuthenticated && !pendingInvite) {
-    return <AuthPage />;
+    return (
+      <AuthPage
+        initialMode={forceAuthMode || (sessionExpired ? "guest_restore" : "login")}
+        sessionExpired={sessionExpired}
+      />
+    );
   }
 
   const renderActiveModule = () => {
+    // Strictly restrict guest users to their joined Groups, Activity, and Profile
+    if (user?.is_guest) {
+      switch (activePage) {
+        case "Notifications":
+          return <NotificationsPage />;
+        case "Profile":
+          return <ProfilePage />;
+        case "Groups":
+        default:
+          return (
+            <GroupsPage
+              currentUser={user}
+              selectedGroupId={selectedGroupId}
+              onSelectGroup={setSelectedGroupId}
+              initialTab={groupInitialTab}
+              externalAddTrigger={groupExpenseTrigger}
+            />
+          );
+      }
+    }
+
+    const dashProps = {
+      summary: dashboardSummary,
+      stats,
+      spendingData,
+      categoryData,
+      transactions,
+      recurringBills,
+      userGroups,
+      period,
+      onPeriodChange: setPeriod,
+      startDate,
+      endDate,
+      onDateChange: (s, e) => {
+        setStartDate(s);
+        setEndDate(e);
+      },
+      onAddExpense: handleAddExpense,
+      onRefresh: loadData,
+      onNavigate: setActivePage,
+      onOpenGroup: handleInviteOpenGroup,
+    };
+
     switch (activePage) {
       case "Dashboard":
-        return (
-          <Dashboard
-            summary={dashboardSummary}
-            stats={stats}
-            spendingData={spendingData}
-            categoryData={categoryData}
-            transactions={transactions}
-            period={period}
-            onPeriodChange={setPeriod}
-            startDate={startDate}
-            endDate={endDate}
-            onDateChange={(s, e) => {
-              setStartDate(s);
-              setEndDate(e);
-            }}
-            onAddExpense={handleAddExpense}
-            onNavigate={setActivePage}
-          />
-        );
+        return <Dashboard {...dashProps} />;
       case "Groups":
         return (
           <GroupsPage
@@ -235,25 +351,7 @@ function MainApp() {
       case "Profile":
         return <ProfilePage />;
       default:
-        return (
-          <Dashboard
-            summary={dashboardSummary}
-            stats={stats}
-            spendingData={spendingData}
-            categoryData={categoryData}
-            transactions={transactions}
-            period={period}
-            onPeriodChange={setPeriod}
-            startDate={startDate}
-            endDate={endDate}
-            onDateChange={(s, e) => {
-              setStartDate(s);
-              setEndDate(e);
-            }}
-            onAddExpense={handleAddExpense}
-            onNavigate={setActivePage}
-          />
-        );
+        return <Dashboard {...dashProps} />;
     }
   };
 
@@ -272,6 +370,49 @@ function MainApp() {
         onSelectGroup={setSelectedGroupId}
         onTriggerGroupExpense={() => setGroupExpenseTrigger((prev) => prev + 1)}
       >
+        {user?.is_guest && guestRecoveryCode && (
+          <div
+            style={{
+              background: "#eef2ff",
+              border: "1px solid #c7d2fe",
+              borderRadius: "14px",
+              padding: "12px 16px",
+              marginBottom: "14px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ fontSize: "0.84rem", color: "#312e81" }}>
+              <strong>Guest Session Active:</strong> Save your recovery code{" "}
+              <code style={{ background: "#ffffff", padding: "2px 8px", borderRadius: "6px", fontWeight: 800, color: "#4f46e5" }}>
+                {guestRecoveryCode}
+              </code>{" "}
+              to restore access if your browser session expires later.
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setGuestRecoveryCode("");
+                sessionStorage.removeItem("budget_buddy_guest_recovery_code");
+              }}
+              style={{
+                background: "#4f46e5",
+                color: "#ffffff",
+                border: "none",
+                borderRadius: "8px",
+                padding: "6px 12px",
+                fontSize: "0.78rem",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Got it
+            </button>
+          </div>
+        )}
         {renderActiveModule()}
       </Layout>
 

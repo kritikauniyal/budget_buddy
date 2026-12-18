@@ -1,23 +1,24 @@
 import React, { useState } from "react";
-import { X, Users, Plus, Trash2, Smartphone, Mail, Phone, Sparkles } from "lucide-react";
+import { X, Users, Plus, Trash2, Smartphone, Mail, Phone, User } from "lucide-react";
 import api from "../../services/api";
+import { getGroupVisuals } from "../../utils/icons";
 
 const GROUP_TYPES = [
-  { id: "Friends", name: "Friends", icon: "👥" },
-  { id: "Trip", name: "Trip / Vacation", icon: "✈️" },
-  { id: "Roommates", name: "Roommates / Flat", icon: "🏠" },
-  { id: "Family", name: "Family", icon: "👨‍👩‍👧‍👦" },
-  { id: "Office", name: "Office / Work", icon: "💼" },
-  { id: "Other", name: "Other", icon: "🎉" },
+  { id: "Friends", name: "Friends" },
+  { id: "Trip", name: "Trip / Travel" },
+  { id: "Roommates", name: "Roommates" },
+  { id: "Family", name: "Family" },
+  { id: "Office", name: "Office / Work" },
+  { id: "Other", name: "Other" },
 ];
 
 export default function CreateGroupModal({ onClose, onGroupCreated }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [groupType, setGroupType] = useState("Friends");
-  const [currency, setCurrency] = useState("₹");
+  const [currency] = useState("₹");
 
-  // Contacts / friends to invite
+  // Friends to invite (supports guest name-only like "Chhotu", phone, or email)
   const [contacts, setContacts] = useState([]);
   const [manualName, setManualName] = useState("");
   const [manualEmail, setManualEmail] = useState("");
@@ -27,7 +28,6 @@ export default function CreateGroupModal({ onClose, onGroupCreated }) {
   const [error, setError] = useState("");
   const [contactNotice, setContactNotice] = useState("");
 
-  // Contact Picker API (where supported on Android/Chrome)
   const handleImportDeviceContacts = async () => {
     setContactNotice("");
     if ("contacts" in navigator && "ContactsManager" in window) {
@@ -35,36 +35,38 @@ export default function CreateGroupModal({ onClose, onGroupCreated }) {
         const props = ["name", "email", "tel"];
         const selected = await navigator.contacts.select(props, { multiple: true });
         if (selected && selected.length > 0) {
-          const imported = selected.map((c) => ({
-            name: c.name && c.name[0] ? c.name[0] : "",
-            email: c.email && c.email[0] ? c.email[0] : "",
-            phone: c.tel && c.tel[0] ? c.tel[0] : "",
-          })).filter(c => c.email || c.phone);
+          const imported = selected
+            .map((c) => ({
+              name: c.name && c.name[0] ? c.name[0] : "",
+              email: c.email && c.email[0] ? c.email[0] : "",
+              phone: c.tel && c.tel[0] ? c.tel[0] : "",
+            }))
+            .filter((c) => c.name || c.email || c.phone);
 
           setContacts((prev) => [...prev, ...imported]);
-          setContactNotice(`Imported ${imported.length} contacts!`);
+          setContactNotice(`Imported ${imported.length} contact(s).`);
         }
-      } catch (err) {
-        setContactNotice("Contact picker was cancelled or not permitted.");
+      } catch {
+        setContactNotice("Contact picker was cancelled or unavailable.");
       }
     } else {
-      setContactNotice("Direct device contact picker is only available on supported mobile browsers. Please enter email or phone below.");
+      setContactNotice("Enter your friend's name (and optional phone or email) below.");
     }
   };
 
   const handleAddManualContact = (e) => {
     e.preventDefault();
-    if (!manualEmail && !manualPhone) {
-      setError("Please provide an email address or phone number to invite.");
+    if (!manualName.trim() && !manualEmail.trim() && !manualPhone.trim()) {
+      setError("Please enter your friend's name, email, or phone number.");
       return;
     }
     setError("");
     setContacts((prev) => [
       ...prev,
       {
-        name: manualName.trim() || manualEmail.split("@")[0] || manualPhone,
-        email: manualEmail.trim(),
-        phone: manualPhone.trim(),
+        name: manualName.trim() || manualEmail.split("@")[0] || manualPhone.trim(),
+        email: manualEmail.trim() || null,
+        phone: manualPhone.trim() || null,
       },
     ]);
     setManualName("");
@@ -83,6 +85,16 @@ export default function CreateGroupModal({ onClose, onGroupCreated }) {
       return;
     }
 
+    // Include unsaved manual input if user typed a friend's name and clicked Create directly
+    const finalContacts = [...contacts];
+    if (manualName.trim() || manualEmail.trim() || manualPhone.trim()) {
+      finalContacts.push({
+        name: manualName.trim() || manualEmail.split("@")[0] || manualPhone.trim(),
+        email: manualEmail.trim() || null,
+        phone: manualPhone.trim() || null,
+      });
+    }
+
     setLoading(true);
     setError("");
     try {
@@ -91,7 +103,7 @@ export default function CreateGroupModal({ onClose, onGroupCreated }) {
         description: description.trim() || null,
         group_type: groupType,
         currency,
-        contacts_to_invite: contacts,
+        contacts_to_invite: finalContacts,
       });
 
       if (onGroupCreated) {
@@ -112,20 +124,20 @@ export default function CreateGroupModal({ onClose, onGroupCreated }) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card" style={{ maxWidth: "600px" }}>
+      <div className="modal-card" style={{ maxWidth: "580px" }}>
         <div className="modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <div className="modal-icon-badge" style={{ background: "rgba(117, 87, 232, 0.12)", color: "#7557E8" }}>
-              <Users size={22} />
+            <div className="modal-icon-badge" style={{ background: "#EEF2FF", color: "#4F46E5" }}>
+              <Users size={20} />
             </div>
             <div>
               <h3>Create New Group</h3>
-              <p style={{ margin: 0, fontSize: "0.85rem", color: "#64748b" }}>
-                Split expenses, track balances, and settle bills with friends
+              <p style={{ margin: 0, fontSize: "0.82rem", color: "#64748B" }}>
+                Split shared bills, trips, and household expenses cleanly
               </p>
             </div>
           </div>
-          <button className="modal-close-btn" type="button" onClick={onClose}>
+          <button className="modal-close-btn" type="button" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -138,49 +150,50 @@ export default function CreateGroupModal({ onClose, onGroupCreated }) {
 
         <form onSubmit={handleSubmit}>
           <div className="modal-body" style={{ maxHeight: "65vh", overflowY: "auto", padding: "18px 20px" }}>
-            {/* Group Name */}
             <div className="form-group">
               <label>Group Name *</label>
               <input
                 type="text"
                 required
-                placeholder="e.g. Goa Trip 2026, Flat 402 Roomies"
+                placeholder="e.g. Goa Trip, Flat 402"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
 
-            {/* Group Type */}
             <div className="form-group">
               <label>Group Type</label>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "8px", marginTop: "4px" }}>
-                {GROUP_TYPES.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setGroupType(t.id)}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      padding: "8px 10px",
-                      borderRadius: "8px",
-                      border: groupType === t.id ? "2px solid #7557E8" : "1px solid #e2e8f0",
-                      background: groupType === t.id ? "rgba(117, 87, 232, 0.08)" : "#ffffff",
-                      fontWeight: groupType === t.id ? "600" : "400",
-                      color: groupType === t.id ? "#7557E8" : "#334155",
-                      cursor: "pointer",
-                      fontSize: "0.85rem"
-                    }}
-                  >
-                    <span>{t.icon}</span>
-                    <span>{t.name}</span>
-                  </button>
-                ))}
+                {GROUP_TYPES.map((t) => {
+                  const { Icon } = getGroupVisuals(t.id);
+                  const active = groupType === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setGroupType(t.id)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        padding: "9px 10px",
+                        borderRadius: "10px",
+                        border: active ? "1.5px solid #4F46E5" : "1px solid #E2E8F0",
+                        background: active ? "#EEF2FF" : "#FFFFFF",
+                        fontWeight: active ? 600 : 500,
+                        color: active ? "#172554" : "#475569",
+                        cursor: "pointer",
+                        fontSize: "0.82rem",
+                      }}
+                    >
+                      <Icon size={15} color={active ? "#4F46E5" : "#64748B"} />
+                      <span>{t.name}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Description */}
             <div className="form-group">
               <label>Description (Optional)</label>
               <textarea
@@ -191,10 +204,9 @@ export default function CreateGroupModal({ onClose, onGroupCreated }) {
               />
             </div>
 
-            {/* Add Friends / Contacts Section */}
-            <div style={{ marginTop: "18px", borderTop: "1px solid #f1f5f9", paddingTop: "14px" }}>
+            <div style={{ marginTop: "18px", borderTop: "1px solid #F1F5F9", paddingTop: "14px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                <label style={{ fontWeight: 600, margin: 0 }}>Add Friends & Members</label>
+                <label style={{ fontWeight: 600, margin: 0 }}>Invite Friends (Guest or Registered)</label>
                 <button
                   type="button"
                   onClick={handleImportDeviceContacts}
@@ -202,50 +214,62 @@ export default function CreateGroupModal({ onClose, onGroupCreated }) {
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "6px",
-                    background: "rgba(34, 184, 160, 0.12)",
-                    color: "#0f766e",
-                    border: "none",
-                    borderRadius: "6px",
+                    background: "#F0FDFA",
+                    color: "#0D9488",
+                    border: "1px solid #CCFBF1",
+                    borderRadius: "8px",
                     padding: "5px 10px",
-                    fontSize: "0.8rem",
+                    fontSize: "0.78rem",
                     cursor: "pointer",
-                    fontWeight: 500
+                    fontWeight: 600
                   }}
                 >
                   <Smartphone size={14} />
-                  <span>Import Contacts</span>
+                  <span>Contacts</span>
                 </button>
               </div>
 
+              <p style={{ margin: "0 0 10px", fontSize: "0.78rem", color: "#64748B" }}>
+                Add a friend's name (e.g. Chhotu) to generate their personal WhatsApp invite link immediately.
+              </p>
+
               {contactNotice && (
-                <div style={{ fontSize: "0.8rem", color: "#0f766e", background: "#f0fdf4", padding: "6px 10px", borderRadius: "6px", marginBottom: "10px" }}>
+                <div style={{ fontSize: "0.8rem", color: "#0D9488", background: "#F0FDFA", padding: "6px 10px", borderRadius: "8px", marginBottom: "10px" }}>
                   {contactNotice}
                 </div>
               )}
 
-              {/* Manual Input Row */}
-              <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1.5fr 1fr auto", gap: "6px", alignItems: "center", marginBottom: "10px" }}>
-                <input
-                  type="text"
-                  placeholder="Friend's Name"
-                  value={manualName}
-                  onChange={(e) => setManualName(e.target.value)}
-                  style={{ fontSize: "0.84rem", padding: "7px 10px" }}
-                />
-                <input
-                  type="email"
-                  placeholder="Email"
-                  value={manualEmail}
-                  onChange={(e) => setManualEmail(e.target.value)}
-                  style={{ fontSize: "0.84rem", padding: "7px 10px" }}
-                />
-                <input
-                  type="tel"
-                  placeholder="Phone"
-                  value={manualPhone}
-                  onChange={(e) => setManualPhone(e.target.value)}
-                  style={{ fontSize: "0.84rem", padding: "7px 10px" }}
-                />
+              <div className="invite-inline-grid" style={{ display: "grid", gridTemplateColumns: "1.2fr 1.2fr 1fr auto", gap: "6px", alignItems: "center", marginBottom: "10px" }}>
+                <div style={{ position: "relative" }}>
+                  <User size={14} color="#94A3B8" style={{ position: "absolute", left: "10px", top: "11px" }} />
+                  <input
+                    type="text"
+                    placeholder="Name (e.g. Chhotu)"
+                    value={manualName}
+                    onChange={(e) => setManualName(e.target.value)}
+                    style={{ fontSize: "0.83rem", padding: "8px 10px 8px 30px" }}
+                  />
+                </div>
+                <div style={{ position: "relative" }}>
+                  <Mail size={14} color="#94A3B8" style={{ position: "absolute", left: "10px", top: "11px" }} />
+                  <input
+                    type="email"
+                    placeholder="Email (opt.)"
+                    value={manualEmail}
+                    onChange={(e) => setManualEmail(e.target.value)}
+                    style={{ fontSize: "0.83rem", padding: "8px 10px 8px 30px" }}
+                  />
+                </div>
+                <div style={{ position: "relative" }}>
+                  <Phone size={14} color="#94A3B8" style={{ position: "absolute", left: "10px", top: "11px" }} />
+                  <input
+                    type="tel"
+                    placeholder="Phone (opt.)"
+                    value={manualPhone}
+                    onChange={(e) => setManualPhone(e.target.value)}
+                    style={{ fontSize: "0.83rem", padding: "8px 10px 8px 30px" }}
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={handleAddManualContact}
@@ -257,58 +281,50 @@ export default function CreateGroupModal({ onClose, onGroupCreated }) {
                 </button>
               </div>
 
-              {/* Added Contacts Chips */}
-              {contacts.length > 0 ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "140px", overflowY: "auto" }}>
-                  {contacts.map((c, i) => (
+              {contacts.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "8px" }}>
+                  {contacts.map((c, idx) => (
                     <div
-                      key={i}
+                      key={idx}
                       style={{
-                        display: "flex",
+                        display: "inline-flex",
                         alignItems: "center",
-                        justifyContent: "space-between",
-                        padding: "6px 12px",
-                        background: "#f8fafc",
-                        borderRadius: "8px",
-                        border: "1px solid #e2e8f0",
-                        fontSize: "0.84rem"
+                        gap: "6px",
+                        background: "#F8FAFC",
+                        border: "1px solid #E2E8F0",
+                        padding: "5px 10px",
+                        borderRadius: "20px",
+                        fontSize: "0.8rem",
+                        color: "#0F172A",
                       }}
                     >
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <div style={{ width: "24px", height: "24px", borderRadius: "50%", background: "#7557E8", color: "#fff", display: "grid", placeItems: "center", fontSize: "0.75rem", fontWeight: "bold" }}>
-                          {c.name ? c.name[0].toUpperCase() : "U"}
-                        </div>
-                        <div>
-                          <strong>{c.name}</strong>
-                          <span style={{ color: "#64748b", marginLeft: "6px", fontSize: "0.78rem" }}>
-                            {c.email || c.phone}
-                          </span>
-                        </div>
-                      </div>
+                      <strong>{c.name}</strong>
+                      {(c.phone || c.email) && (
+                        <span style={{ color: "#64748B", fontSize: "0.74rem" }}>
+                          ({c.phone || c.email})
+                        </span>
+                      )}
                       <button
                         type="button"
-                        onClick={() => handleRemoveContact(i)}
-                        style={{ border: "none", background: "transparent", color: "#ef4444", cursor: "pointer", padding: "2px" }}
+                        onClick={() => handleRemoveContact(idx)}
+                        style={{ background: "none", border: "none", color: "#EF4444", padding: "2px", display: "inline-flex" }}
+                        aria-label="Remove friend"
                       >
-                        <Trash2 size={15} />
+                        <Trash2 size={13} />
                       </button>
                     </div>
                   ))}
-                </div>
-              ) : (
-                <div style={{ textAlign: "center", padding: "10px", fontSize: "0.82rem", color: "#94a3b8" }}>
-                  No friends added yet. You can also invite friends anytime after creating the group!
                 </div>
               )}
             </div>
           </div>
 
-          <div className="modal-footer" style={{ padding: "14px 20px" }}>
-            <button type="button" className="secondary-button" onClick={onClose} disabled={loading}>
+          <div className="modal-footer" style={{ padding: "14px 20px", borderTop: "1px solid #F1F5F9", display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+            <button type="button" className="secondary-button" onClick={onClose}>
               Cancel
             </button>
             <button type="submit" className="primary-button" disabled={loading}>
-              {loading ? "Creating Group..." : "Create Group"}
+              {loading ? "Creating..." : "Create Group"}
             </button>
           </div>
         </form>

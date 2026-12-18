@@ -5,7 +5,6 @@ import {
   ArrowUpRight,
   CircleDollarSign,
   PiggyBank,
-  TrendingDown,
   Calendar,
   AlertTriangle,
   AlertOctagon,
@@ -13,9 +12,10 @@ import {
   Plus,
   Users,
   ChevronRight,
-  BarChart2,
   Receipt,
-  PieChart as PieIcon
+  Repeat,
+  Target,
+  BarChart3
 } from "lucide-react";
 import {
   AreaChart,
@@ -31,20 +31,24 @@ import {
 } from "recharts";
 import AddPersonalExpenseModal from "../../components/expenses/AddPersonalExpenseModal";
 import AddPersonalIncomeModal from "../../components/expenses/AddPersonalIncomeModal";
+import { CategoryIcon, GroupTypeIcon, getGroupVisuals } from "../../utils/icons";
 
 export default function Dashboard({
   summary = {},
-  stats = [],
   spendingData = [],
   categoryData = [],
   transactions = [],
+  recurringBills = [],
+  userGroups = [],
   period = "this_month",
   onPeriodChange,
   startDate = "",
   endDate = "",
   onDateChange,
   onAddExpense,
-  onNavigate
+  onRefresh,
+  onNavigate,
+  onOpenGroup
 }) {
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [showIncomeModal, setShowIncomeModal] = useState(false);
@@ -67,6 +71,9 @@ export default function Dashboard({
   const highestAmt = summary.highest_spending_amount || 0;
   const budgetUtilization = summary.budget_utilization ?? 0;
 
+  const activeBills = (recurringBills || []).filter((b) => b.is_active !== false);
+  const groupsList = userGroups || [];
+
   const periodOptions = [
     { id: "today", label: "Today" },
     { id: "this_week", label: "This Week" },
@@ -74,6 +81,14 @@ export default function Dashboard({
     { id: "last_month", label: "Last Month" },
     { id: "custom", label: "Custom Range" }
   ];
+
+  const handleAfterCreate = async () => {
+    if (onRefresh) {
+      await onRefresh();
+    } else if (onAddExpense) {
+      window.location.reload();
+    }
+  };
 
   return (
     <div className="dashboard-container">
@@ -86,8 +101,8 @@ export default function Dashboard({
           <div className="hero-card-glow" />
           <div className="hero-card-top">
             <div className="hero-balance-label">
-              <Wallet size={16} className="hero-wallet-icon" />
-              <span>Total Balance</span>
+              <Wallet size={15} className="hero-wallet-icon" />
+              <span>Available Balance</span>
             </div>
             <span className={`hero-status-pill ${availBal >= 0 ? "healthy" : "deficit"}`}>
               {availBal >= 0 ? "Healthy" : "Low Funds"}
@@ -95,21 +110,23 @@ export default function Dashboard({
           </div>
 
           <div className="hero-balance-display">
-            <h1 className="hero-balance-number" style={{ color: availBal >= 0 ? "#ffffff" : "#fca5a5" }}>
+            <h1
+              className="hero-balance-number tabular-nums"
+              style={{ color: availBal >= 0 ? "#ffffff" : "#fecaca" }}
+            >
               {formatAmount(availBal)}
             </h1>
-            <p className="hero-net-hint">Current net balance across all accounts</p>
+            <p className="hero-net-hint">Current net balance across personal accounts</p>
           </div>
 
-          {/* Inflow vs Outflow Mini Pills */}
           <div className="hero-cashflow-row">
             <div className="cashflow-pill income">
               <div className="cashflow-icon-circle green">
                 <ArrowDownRight size={15} />
               </div>
               <div className="cashflow-data">
-                <span className="cashflow-label">Money In</span>
-                <strong className="cashflow-val">+{formatAmount(totalInc)}</strong>
+                <span className="cashflow-label">Income</span>
+                <strong className="cashflow-val tabular-nums">+{formatAmount(totalInc)}</strong>
               </div>
             </div>
 
@@ -118,13 +135,12 @@ export default function Dashboard({
                 <ArrowUpRight size={15} />
               </div>
               <div className="cashflow-data">
-                <span className="cashflow-label">Money Out</span>
-                <strong className="cashflow-val">-{formatAmount(totalExp)}</strong>
+                <span className="cashflow-label">Expenses</span>
+                <strong className="cashflow-val tabular-nums">-{formatAmount(totalExp)}</strong>
               </div>
             </div>
           </div>
 
-          {/* 1-Tap Quick Action Buttons */}
           <div className="hero-actions-row">
             <button
               type="button"
@@ -132,8 +148,8 @@ export default function Dashboard({
               onClick={() => setShowExpenseModal(true)}
               aria-label="Add Expense"
             >
-              <Plus size={18} strokeWidth={2.5} />
-              <span>+ Expense</span>
+              <Plus size={16} strokeWidth={2.5} />
+              <span>Expense</span>
             </button>
 
             <button
@@ -142,8 +158,8 @@ export default function Dashboard({
               onClick={() => setShowIncomeModal(true)}
               aria-label="Add Income"
             >
-              <ArrowDownRight size={17} />
-              <span>+ Income</span>
+              <ArrowDownRight size={16} />
+              <span>Income</span>
             </button>
 
             <button
@@ -152,8 +168,8 @@ export default function Dashboard({
               onClick={() => onNavigate("Groups")}
               aria-label="Split Bill"
             >
-              <Users size={17} />
-              <span>Split Bill</span>
+              <Users size={16} />
+              <span>Groups</span>
             </button>
           </div>
         </section>
@@ -197,14 +213,14 @@ export default function Dashboard({
           <div className="budget-glance-header">
             <div className="budget-glance-title">
               <div className="budget-icon-circle">
-                <CircleDollarSign size={18} />
+                <Target size={17} />
               </div>
               <div>
-                <h4>Monthly Budget Tracker</h4>
+                <h4>Monthly Budget</h4>
                 <p>
                   {budget > 0
-                    ? `${budgetUtilization}% used of ${formatAmount(budget)} limit`
-                    : "No monthly budget set"}
+                    ? `${budgetUtilization}% used of ${formatAmount(budget)}`
+                    : "No monthly budget configured"}
                 </p>
               </div>
             </div>
@@ -214,7 +230,7 @@ export default function Dashboard({
               className="budget-config-link"
               onClick={() => onNavigate("Budgets")}
             >
-              {budget > 0 ? "Manage" : "Set Budget"} <ChevronRight size={15} />
+              {budget > 0 ? "Manage" : "Set Limit"} <ChevronRight size={14} />
             </button>
           </div>
 
@@ -232,22 +248,24 @@ export default function Dashboard({
                   style={{ width: `${Math.min(budgetUtilization, 100)}%` }}
                 />
               </div>
-              <div className="budget-progress-stats">
-                <span>Spent: <strong>{formatAmount(totalExp)}</strong></span>
-                <span style={{ color: remBudget > 0 ? "#16a34a" : "#dc2626" }}>
-                  {remBudget > 0 ? `Left: ${formatAmount(remBudget)}` : "Over budget"}
+              <div className="budget-progress-stats tabular-nums">
+                <span>
+                  Spent: <strong>{formatAmount(totalExp)}</strong>
+                </span>
+                <span style={{ color: remBudget >= 0 ? "#0D9488" : "#DC2626" }}>
+                  {remBudget >= 0 ? `Left: ${formatAmount(remBudget)}` : "Over budget"}
                 </span>
               </div>
             </div>
           ) : (
             <div className="budget-empty-glance">
-              <span>💡 Set a monthly limit to save more money each month.</span>
+              <span>Set a monthly spending target to track budget limits automatically.</span>
               <button
                 type="button"
                 className="set-budget-btn"
                 onClick={() => onNavigate("Budgets")}
               >
-                + Set Limit
+                Set Limit
               </button>
             </div>
           )}
@@ -266,10 +284,12 @@ export default function Dashboard({
                 <div className="category-chip-item" key={`mob-cat-${cat.name}`}>
                   <span
                     className="category-chip-color"
-                    style={{ background: cat.color || "#7557E8" }}
+                    style={{ background: cat.color || "#4F46E5" }}
                   />
                   <span className="category-chip-name">{cat.name}</span>
-                  <strong className="category-chip-amount">{formatAmount(cat.value)}</strong>
+                  <strong className="category-chip-amount tabular-nums">
+                    {formatAmount(cat.value)}
+                  </strong>
                 </div>
               ))}
             </div>
@@ -282,23 +302,31 @@ export default function Dashboard({
       {/* ============================================================== */}
       <div className="welcome-section desktop-only-section">
         <div>
-          <h2>Financial Dashboard</h2>
-          <p>Welcome back! Here is your complete financial overview, spending trends, and recent activity.</p>
+          <h2>Financial Overview</h2>
+          <p>Real-time cash flow, budgets, recurring obligations, and shared group balances.</p>
         </div>
 
         <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
-          {/* Quick Add Expense on Desktop */}
           <button
             type="button"
             className="primary-button"
-            onClick={() => onNavigate("Expenses")}
+            onClick={() => setShowExpenseModal(true)}
             style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
           >
-            <Plus size={17} />
+            <Plus size={16} />
             <span>Add Expense</span>
           </button>
 
-          {/* Date Filter Dropdown */}
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => setShowIncomeModal(true)}
+            style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+          >
+            <ArrowDownRight size={16} />
+            <span>Add Income</span>
+          </button>
+
           <div className="filter-select-wrapper">
             <Calendar size={15} />
             <select
@@ -322,7 +350,7 @@ export default function Dashboard({
                 onChange={(e) => onDateChange(e.target.value, endDate)}
                 className="filter-select"
               />
-              <span style={{ fontSize: "12px", color: "#646b7b" }}>to</span>
+              <span style={{ fontSize: "12px", color: "#64748B" }}>to</span>
               <input
                 type="date"
                 value={endDate}
@@ -334,143 +362,415 @@ export default function Dashboard({
         </div>
       </div>
 
-      {/* BUDGET ALERTS (Universal Banner) */}
+      {/* BUDGET ALERTS */}
       {summary.budget_alert === "exceeded_100" && (
         <div className="budget-alert-banner danger">
-          <AlertOctagon size={20} />
+          <AlertOctagon size={18} />
           <div>
             <strong>Monthly Budget Limit Exceeded</strong>
-            <p>You have spent {formatAmount(totalExp)}, exceeding your monthly goal of {formatAmount(budget)}.</p>
+            <p>
+              You have spent {formatAmount(totalExp)}, exceeding your monthly limit of{" "}
+              {formatAmount(budget)}.
+            </p>
           </div>
         </div>
       )}
 
       {summary.budget_alert === "warning_80" && (
         <div className="budget-alert-banner warning">
-          <AlertTriangle size={20} />
+          <AlertTriangle size={18} />
           <div>
-            <strong>80% of Monthly Budget Used</strong>
-            <p>You have utilized {budgetUtilization}% of your monthly allowance. Remaining: {formatAmount(remBudget)}.</p>
+            <strong>{budgetUtilization}% of Monthly Budget Used</strong>
+            <p>Remaining monthly allowance: {formatAmount(remBudget)}.</p>
           </div>
         </div>
       )}
 
       {/* ============================================================== */}
-      {/* 3. DESKTOP 6 KPI STAT CARDS (Visible on Desktop / Tablets)     */}
+      {/* 3. DESKTOP 5 KPI STAT CARDS (Fintech SaaS Standard)            */}
       {/* ============================================================== */}
-      <div className="desktop-stats-grid stats-grid" style={{ marginBottom: "24px" }}>
-        {/* Card 1: Available Balance */}
+      <div className="desktop-stats-grid stats-grid kpi-5-grid" style={{ marginBottom: "24px" }}>
         <div className="stat-card">
           <div className="stat-top">
             <span>Available Balance</span>
-            <div className="stat-icon purple">
-              <Wallet size={20} />
+            <div className="stat-icon indigo">
+              <Wallet size={18} />
             </div>
           </div>
-          <h2 style={{ color: availBal >= 0 ? "#191b35" : "#dc2626" }}>
+          <h2 className="tabular-nums" style={{ color: availBal >= 0 ? "var(--text-main)" : "#DC2626" }}>
             {formatAmount(availBal)}
           </h2>
           <div className="stat-footer">
             <span className={availBal >= 0 ? "positive-change" : "negative-change"}>
-              {availBal >= 0 ? "Healthy" : "Low Funds"}
+              {availBal >= 0 ? "Healthy" : "Deficit"}
             </span>
             <span>Net funds</span>
           </div>
         </div>
 
-        {/* Card 2: Total Income */}
         <div className="stat-card">
           <div className="stat-top">
             <span>Total Income</span>
-            <div className="stat-icon green">
-              <ArrowDownRight size={20} />
+            <div className="stat-icon teal">
+              <ArrowDownRight size={18} />
             </div>
           </div>
-          <h2>{formatAmount(totalInc)}</h2>
+          <h2 className="tabular-nums">{formatAmount(totalInc)}</h2>
           <div className="stat-footer">
-            <span className="positive-change">Revenue</span>
-            <span>Inflows</span>
+            <span className="positive-change">Inflows</span>
+            <span>Selected period</span>
           </div>
         </div>
 
-        {/* Card 3: Total Expenses */}
         <div className="stat-card">
           <div className="stat-top">
             <span>Total Expenses</span>
-            <div className="stat-icon orange">
-              <ArrowUpRight size={20} />
+            <div className="stat-icon amber">
+              <ArrowUpRight size={18} />
             </div>
           </div>
-          <h2>{formatAmount(totalExp)}</h2>
+          <h2 className="tabular-nums">{formatAmount(totalExp)}</h2>
           <div className="stat-footer">
-            <span className="negative-change">Expenditures</span>
-            <span>Outflows</span>
+            <span className="negative-change">Outflows</span>
+            <span>Top: {highestCat}</span>
           </div>
         </div>
 
-        {/* Card 4: Monthly Budget */}
         <div className="stat-card">
           <div className="stat-top">
             <span>Monthly Budget</span>
-            <div className="stat-icon blue">
-              <CircleDollarSign size={20} />
+            <div className="stat-icon navy">
+              <CircleDollarSign size={18} />
             </div>
           </div>
-          <h2>{formatAmount(budget)}</h2>
+          <h2 className="tabular-nums">{formatAmount(budget)}</h2>
           <div className="stat-footer">
             {budget > 0 ? (
               <>
-                <span className="positive-change">{budgetUtilization}% Used</span>
-                <span>Allocated</span>
+                <span className={budgetUtilization >= 90 ? "negative-change" : "positive-change"}>
+                  {budgetUtilization}% used
+                </span>
+                <span>Left: {formatAmount(Math.max(remBudget, 0))}</span>
               </>
             ) : (
-              <>
-                <span style={{ color: "#94a3b8" }}>No budget set</span>
-                <span>Tap Budgets to set</span>
-              </>
+              <span style={{ color: "var(--text-muted)" }}>No budget configured</span>
             )}
           </div>
         </div>
 
-        {/* Card 5: Remaining Budget */}
-        <div className="stat-card">
-          <div className="stat-top">
-            <span>Remaining Budget</span>
-            <div className="stat-icon purple">
-              <TrendingDown size={20} />
-            </div>
-          </div>
-          <h2 style={{ color: budget > 0 ? (remBudget > 0 ? "#16844b" : "#dc2626") : "#191b35" }}>
-            {formatAmount(remBudget)}
-          </h2>
-          <div className="stat-footer">
-            <span>{budget > 0 ? "Allowance left" : "No limit active"}</span>
-          </div>
-        </div>
-
-        {/* Card 6: Total Savings */}
         <div className="stat-card">
           <div className="stat-top">
             <span>Total Savings</span>
             <div className="stat-icon green">
-              <PiggyBank size={20} />
+              <PiggyBank size={18} />
             </div>
           </div>
-          <h2>{formatAmount(savings)}</h2>
+          <h2 className="tabular-nums">{formatAmount(savings)}</h2>
           <div className="stat-footer">
-            <span className="positive-change">Top: {highestCat}</span>
+            <span className="positive-change">Net saved</span>
+            <span>Income - Expense</span>
           </div>
         </div>
       </div>
 
       {/* ============================================================== */}
-      {/* 4. RECENT TRANSACTIONS (Responsive: Mobile Cards + Desktop Table) */}
+      {/* 4. CHARTS GRID (Side-by-side on Desktop)                       */}
+      {/* ============================================================== */}
+      <div className="charts-grid" style={{ marginBottom: "24px" }}>
+        <section className="panel spending-panel">
+          <div className="panel-heading">
+            <div>
+              <h3>Income vs Expenses</h3>
+              <p>Monthly cash flow trend from your recorded transactions</p>
+            </div>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => onNavigate("Reports")}
+              style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+            >
+              <BarChart3 size={14} />
+              <span>Reports</span>
+            </button>
+          </div>
+
+          <div className="chart-legend">
+            <span>
+              <i className="income-dot" /> Income
+            </span>
+            <span>
+              <i className="expense-dot" /> Expenses
+            </span>
+          </div>
+
+          <div className="chart-area">
+            {spendingData.length === 0 ||
+            spendingData.every((d) => d.income === 0 && d.expense === 0) ? (
+              <div className="chart-empty-state">
+                No cash flow history recorded for this period yet.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={spendingData}>
+                  <defs>
+                    <linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#4F46E5" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#4F46E5" stopOpacity={0} />
+                    </linearGradient>
+
+                    <linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#0D9488" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#0D9488" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+
+                  <XAxis
+                    dataKey="month"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: "#64748B", fontSize: 12 }}
+                  />
+
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: "#64748B", fontSize: 12 }}
+                    tickFormatter={(val) =>
+                      `₹${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`
+                    }
+                  />
+
+                  <Tooltip formatter={(val) => formatAmount(val)} />
+
+                  <Area
+                    type="monotone"
+                    dataKey="income"
+                    stroke="#4F46E5"
+                    strokeWidth={2.5}
+                    fill="url(#incomeFill)"
+                  />
+
+                  <Area
+                    type="monotone"
+                    dataKey="expense"
+                    stroke="#0D9488"
+                    strokeWidth={2.5}
+                    fill="url(#expenseFill)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </section>
+
+        <section className="panel category-panel">
+          <div className="panel-heading">
+            <div>
+              <h3>Category Breakdown</h3>
+              <p>
+                Top: <strong>{highestCat}</strong> ({formatAmount(highestAmt)})
+              </p>
+            </div>
+          </div>
+
+          <div className="donut-chart">
+            {categoryData.length === 0 || categoryData.every((c) => c.value === 0) ? (
+              <div className="chart-empty-state">
+                No category expenses recorded in this period.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={categoryData}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={58}
+                    outerRadius={82}
+                    paddingAngle={3}
+                  >
+                    {categoryData.map((item) => (
+                      <Cell key={item.name} fill={item.color || "#4F46E5"} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(val) => formatAmount(val)} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+
+          <div className="category-list">
+            {categoryData.length === 0 ? (
+              <div style={{ textAlign: "center", fontSize: "12px", color: "#64748B", padding: "12px" }}>
+                Zero expense categories recorded
+              </div>
+            ) : (
+              categoryData.slice(0, 5).map((item) => (
+                <div className="category-item" key={item.name}>
+                  <span>
+                    <i style={{ background: item.color || "#4F46E5" }} />
+                    {item.name}
+                  </span>
+                  <strong className="tabular-nums">{formatAmount(item.value)}</strong>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* ============================================================== */}
+      {/* 5. UPCOMING RECURRING BILLS + GROUP EXPENSE SUMMARY            */}
+      {/* ============================================================== */}
+      <div className="charts-grid" style={{ marginBottom: "24px" }}>
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <h3>Upcoming Recurring Bills</h3>
+              <p>Scheduled personal obligations</p>
+            </div>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => onNavigate("Recurring")}
+              style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+            >
+              <span>Manage</span>
+              <ChevronRight size={14} />
+            </button>
+          </div>
+
+          {activeBills.length === 0 ? (
+            <div className="dash-empty-box">
+              <Repeat size={22} className="dash-empty-icon" />
+              <p>No active recurring bills scheduled.</p>
+              <button
+                type="button"
+                className="outline-button"
+                onClick={() => onNavigate("Recurring")}
+              >
+                Add Recurring Bill
+              </button>
+            </div>
+          ) : (
+            <div className="dash-compact-list">
+              {activeBills.slice(0, 4).map((bill) => (
+                <div
+                  key={bill.id}
+                  className="dash-compact-row"
+                  onClick={() => onNavigate("Recurring")}
+                >
+                  <div className="dash-compact-left">
+                    <div className="dash-icon-box indigo">
+                      <CategoryIcon name={bill.category_name || bill.title} size={16} />
+                    </div>
+                    <div className="dash-compact-text">
+                      <strong>{bill.title}</strong>
+                      <span>
+                        {bill.frequency} • Due {bill.next_due_date || "Scheduled"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="dash-compact-right tabular-nums">
+                    <strong>{formatAmount(bill.amount)}</strong>
+                    <span>{bill.category_name || "Bill"}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <h3>Group Expense Summary</h3>
+              <p>Shared expenses &amp; settlement status</p>
+            </div>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => onNavigate("Groups")}
+              style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+            >
+              <span>All Groups</span>
+              <ChevronRight size={14} />
+            </button>
+          </div>
+
+          {groupsList.length === 0 ? (
+            <div className="dash-empty-box">
+              <Users size={22} className="dash-empty-icon" />
+              <p>You have not joined any expense groups yet.</p>
+              <button
+                type="button"
+                className="outline-button"
+                onClick={() => onNavigate("Groups")}
+              >
+                Create or Join Group
+              </button>
+            </div>
+          ) : (
+            <div className="dash-compact-list">
+              {groupsList.slice(0, 4).map((g) => {
+                const visuals = getGroupVisuals(g.group_type);
+                const bal = Number(g.my_balance || 0);
+                return (
+                  <div
+                    key={g.id}
+                    className="dash-compact-row"
+                    onClick={() =>
+                      onOpenGroup ? onOpenGroup(g.id) : onNavigate("Groups")
+                    }
+                  >
+                    <div className="dash-compact-left">
+                      <div
+                        className="dash-icon-box"
+                        style={{ backgroundColor: visuals.bg, color: visuals.color }}
+                      >
+                        <GroupTypeIcon type={g.group_type} size={16} />
+                      </div>
+                      <div className="dash-compact-text">
+                        <strong>{g.name}</strong>
+                        <span>
+                          {g.member_count || 1} members • Total {formatAmount(g.total_expense || 0)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="dash-compact-right tabular-nums">
+                      <strong
+                        style={{
+                          color: bal > 0.01 ? "#0D9488" : bal < -0.01 ? "#DC2626" : "#64748B"
+                        }}
+                      >
+                        {bal > 0.01
+                          ? `+${formatAmount(bal)}`
+                          : bal < -0.01
+                          ? `-${formatAmount(Math.abs(bal))}`
+                          : "Settled"}
+                      </strong>
+                      <span>
+                        {bal > 0.01 ? "You receive" : bal < -0.01 ? "You owe" : "Balanced"}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* ============================================================== */}
+      {/* 6. RECENT TRANSACTIONS (Mobile Cards + Desktop Table)          */}
       {/* ============================================================== */}
       <section className="panel transactions-panel" style={{ marginBottom: "24px" }}>
         <div className="panel-heading">
           <div>
             <h3>Recent Transactions</h3>
-            <p>Live transaction feed from your database</p>
+            <p>Live personal inflows and outflows from your database</p>
           </div>
 
           <button
@@ -479,18 +779,19 @@ export default function Dashboard({
             onClick={() => onNavigate("Transactions")}
             style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
           >
-            <span>View All Transactions</span>
+            <span>View All</span>
             <ArrowRight size={14} />
           </button>
         </div>
 
-        {/* Mobile View: Clean Card Feed */}
         <div className="mobile-tx-feed">
           {transactions.length === 0 ? (
             <div className="empty-tx-mobile">
-              <div className="empty-tx-icon">🧾</div>
+              <div className="empty-tx-icon">
+                <Receipt size={24} />
+              </div>
               <h5>No transactions recorded</h5>
-              <p>Tap below to record your first transaction.</p>
+              <p>Add your first personal expense or income to start tracking.</p>
               <button
                 type="button"
                 className="empty-add-btn"
@@ -509,12 +810,11 @@ export default function Dashboard({
                 <div
                   className="mobile-tx-avatar"
                   style={{
-                    backgroundColor: item.type === "income" ? "#ecfdf5" : "#fef2f2"
+                    backgroundColor: item.type === "income" ? "#ECFDF5" : "#EEF2FF",
+                    color: item.type === "income" ? "#0D9488" : "#4F46E5"
                   }}
                 >
-                  <span className="mobile-tx-icon">
-                    {item.icon || (item.type === "income" ? "💰" : "💳")}
-                  </span>
+                  <CategoryIcon name={item.category || item.name} size={17} />
                 </div>
 
                 <div className="mobile-tx-info">
@@ -534,7 +834,7 @@ export default function Dashboard({
 
                 <div className="mobile-tx-right">
                   <span
-                    className={`mobile-tx-amount ${
+                    className={`mobile-tx-amount tabular-nums ${
                       item.type === "income" ? "income" : "expense"
                     }`}
                   >
@@ -548,7 +848,6 @@ export default function Dashboard({
           )}
         </div>
 
-        {/* Desktop View: Full Table */}
         <div className="desktop-table-container">
           <div className="table-wrapper">
             <table>
@@ -568,7 +867,7 @@ export default function Dashboard({
                   <tr>
                     <td
                       colSpan="6"
-                      style={{ textAlign: "center", padding: "36px", color: "#9ca3af" }}
+                      style={{ textAlign: "center", padding: "32px", color: "#64748B" }}
                     >
                       No transactions recorded in this period.
                     </td>
@@ -578,21 +877,27 @@ export default function Dashboard({
                     <tr key={`tbl-${item.type}-${item.id}`}>
                       <td>
                         <div className="transaction-name">
-                          <span className="transaction-emoji">{item.icon}</span>
+                          <span
+                            className="tx-table-icon"
+                            style={{
+                              backgroundColor: item.type === "income" ? "#ECFDF5" : "#EEF2FF",
+                              color: item.type === "income" ? "#0D9488" : "#4F46E5"
+                            }}
+                          >
+                            <CategoryIcon name={item.category || item.name} size={15} />
+                          </span>
                           <strong>{item.name}</strong>
                         </div>
                       </td>
                       <td>{item.category}</td>
                       <td>{item.date}</td>
                       <td>
-                        <span className="payment-badge">
-                          {item.payment_method || "Direct"}
-                        </span>
+                        <span className="payment-badge">{item.payment_method || "Direct"}</span>
                       </td>
                       <td
-                        className="amount"
+                        className="amount tabular-nums"
                         style={{
-                          color: item.type === "income" ? "#16844b" : "#d32f2f",
+                          color: item.type === "income" ? "#0D9488" : "#DC2626",
                           fontWeight: "700"
                         }}
                       >
@@ -611,156 +916,16 @@ export default function Dashboard({
         </div>
       </section>
 
-      {/* ============================================================== */}
-      {/* 5. CHARTS GRID (Side-by-side on Desktop, clean on mobile)      */}
-      {/* ============================================================== */}
-      <div className="charts-grid" style={{ marginBottom: "24px" }}>
-        {/* Income vs Expenses AreaChart */}
-        <section className="panel spending-panel">
-          <div className="panel-heading">
-            <div>
-              <h3>Income vs Expenses (Cash Flow Trend)</h3>
-              <p>Historical comparison based on real database records</p>
-            </div>
-          </div>
-
-          <div className="chart-legend">
-            <span><i className="income-dot" /> Income</span>
-            <span><i className="expense-dot" /> Expenses</span>
-          </div>
-
-          <div className="chart-area">
-            {spendingData.length === 0 || spendingData.every((d) => d.income === 0 && d.expense === 0) ? (
-              <div className="chart-empty-state">
-                No financial history found for this period. Add income or expenses to visualize trends.
-              </div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={spendingData}>
-                  <defs>
-                    <linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#7557E8" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#7557E8" stopOpacity={0} />
-                    </linearGradient>
-
-                    <linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#22B8A0" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#22B8A0" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#edf0f5" />
-
-                  <XAxis
-                    dataKey="month"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: "#9299a8", fontSize: 12 }}
-                  />
-
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: "#9299a8", fontSize: 12 }}
-                    tickFormatter={(val) => `₹${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`}
-                  />
-
-                  <Tooltip formatter={(val) => formatAmount(val)} />
-
-                  <Area
-                    type="monotone"
-                    dataKey="income"
-                    stroke="#7557E8"
-                    strokeWidth={3}
-                    fill="url(#incomeFill)"
-                  />
-
-                  <Area
-                    type="monotone"
-                    dataKey="expense"
-                    stroke="#22B8A0"
-                    strokeWidth={3}
-                    fill="url(#expenseFill)"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-        </section>
-
-        {/* Category Donut Chart */}
-        <section className="panel category-panel">
-          <div className="panel-heading">
-            <div>
-              <h3>Category-Wise Expenses</h3>
-              <p>Top category: <strong>{highestCat}</strong> ({formatAmount(highestAmt)})</p>
-            </div>
-          </div>
-
-          <div className="donut-chart">
-            {categoryData.length === 0 || categoryData.every((c) => c.value === 0) ? (
-              <div className="chart-empty-state">
-                No expense category records in this date range.
-              </div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={categoryData}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={60}
-                    outerRadius={85}
-                    paddingAngle={4}
-                  >
-                    {categoryData.map((item) => (
-                      <Cell key={item.name} fill={item.color || "#7557E8"} />
-                    ))}
-                  </Pie>
-
-                  <Tooltip formatter={(val) => formatAmount(val)} />
-                </PieChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-
-          <div className="category-list">
-            {categoryData.length === 0 ? (
-              <div style={{ textAlign: "center", fontSize: "12px", color: "#9ca3af", padding: "12px" }}>
-                Zero expense categories recorded
-              </div>
-            ) : (
-              categoryData.slice(0, 5).map((item) => (
-                <div className="category-item" key={item.name}>
-                  <span>
-                    <i style={{ background: item.color || "#7557E8" }} />
-                    {item.name}
-                  </span>
-                  <strong>{formatAmount(item.value)}</strong>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
-      </div>
-
-      {/* Modals for Personal Expense and Income */}
       <AddPersonalExpenseModal
         isOpen={showExpenseModal}
         onClose={() => setShowExpenseModal(false)}
-        onExpenseAdded={async () => {
-          if (onAddExpense) {
-            window.location.reload();
-          }
-        }}
+        onExpenseAdded={handleAfterCreate}
       />
 
       <AddPersonalIncomeModal
         isOpen={showIncomeModal}
         onClose={() => setShowIncomeModal(false)}
-        onIncomeAdded={async () => {
-          window.location.reload();
-        }}
+        onIncomeAdded={handleAfterCreate}
       />
     </div>
   );

@@ -2,7 +2,7 @@ import uuid
 import datetime
 from decimal import Decimal
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -119,11 +119,12 @@ def calculate_net_balances(db: Session, group_id: int):
         else:
             stat = "settled"
 
+        from app.routers.invitations import mask_internal_email
         member_balances.append(
             MemberBalance(
                 user_id=uid,
                 user_name=u.full_name if u else "Member",
-                email=u.email if u else "",
+                email=mask_internal_email(u.email, bool(u.is_guest)) if u else "",
                 phone=u.phone if u else None,
                 total_paid=round(float(p), 2),
                 total_share=round(float(sh), 2),
@@ -190,9 +191,18 @@ def calculate_net_balances(db: Session, group_id: int):
 @router.post("", response_model=GroupOut)
 def create_group(
     group_in: GroupCreate,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    if current_user.is_guest:
+        raise HTTPException(
+            status_code=403,
+            detail="Guest users can participate in invited groups. Register a full account to create new groups."
+        )
+
+    from app.routers.invitations import get_frontend_base_url, create_targeted_invitation
+
     # 1. Create Group
     new_group = Group(
         name=group_in.name.strip(),
@@ -216,47 +226,28 @@ def create_group(
     db.add(admin_member)
     db.commit()
 
-    # 3. Handle initial contacts to invite
+    # 3. Handle initial friends / contacts to invite (supports name-only guest invites like 'Chhotu', email, or phone)
+    created_invites = []
     if group_in.contacts_to_invite:
+        base_url = get_frontend_base_url(request)
         for contact in group_in.contacts_to_invite:
-            contact_email = contact.email.strip().lower() if contact.email else None
-            contact_phone = contact.phone.strip() if contact.phone else None
-            contact_name = contact.name.strip() if contact.name else None
-
-            if not contact_email and not contact_phone:
+            has_name = bool(contact.name and contact.name.strip())
+            has_email = bool(contact.email and contact.email.strip())
+            has_phone = bool(contact.phone and contact.phone.strip())
+            if not (has_name or has_email or has_phone):
                 continue
 
-            # Check if this contact is already a registered user
-            reg_user = None
-            if contact_email:
-                reg_user = db.query(User).filter(User.email == contact_email).first()
-            if not reg_user and contact_phone:
-                reg_user = db.query(User).filter(User.phone == contact_phone).first()
-
-            token = str(uuid.uuid4())
-            invitation = GroupInvitation(
-                group_id=new_group.id,
-                invited_by=current_user.id,
-                invitee_name=contact_name or (reg_user.full_name if reg_user else None),
-                invitee_email=contact_email or (reg_user.email if reg_user else None),
-                invitee_phone=contact_phone or (reg_user.phone if reg_user else None),
-                token=token,
-                status="pending",
-                expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=30)
+            inv_out = create_targeted_invitation(
+                db=db,
+                group=new_group,
+                inviter=current_user,
+                base_url=base_url,
+                name=contact.name,
+                email=contact.email,
+                phone=contact.phone,
             )
-            db.add(invitation)
-
-            # If user is already registered, send in-app notification immediately
-            if reg_user and reg_user.id != current_user.id:
-                db.add(Notification(
-                    user_id=reg_user.id,
-                    title=f"Invitation to join '{new_group.name}'",
-                    message=f"{current_user.full_name} invited you to join the group '{new_group.name}'.",
-                    type="group_invite",
-                    action_url=f"/groups/{new_group.id}"
-                ))
-
-        db.commit()
+            if inv_out:
+                created_invites.append(inv_out.model_dump())
 
     return GroupOut(
         id=new_group.id,
@@ -270,7 +261,8 @@ def create_group(
         member_count=1,
         my_role="admin",
         total_expense=0.0,
-        my_balance=0.0
+        my_balance=0.0,
+        created_invitations=created_invites
     )
 
 
@@ -437,17 +429,21 @@ def get_group_members(
     users = db.query(User).filter(User.id.in_(user_ids)).all()
     user_map = {u.id: u for u in users}
 
+    from app.routers.invitations import mask_internal_email
+
     results = []
     for m in members:
         u = user_map.get(m.user_id)
+        is_g = bool(u.is_guest) if u else False
         results.append(
             GroupMemberOut(
                 id=m.id,
                 user_id=m.user_id,
                 full_name=u.full_name if u else "User",
-                email=u.email if u else "",
+                email=mask_internal_email(u.email, is_g) if u else "",
                 phone=u.phone if u else None,
                 role=m.role,
+                is_guest=is_g,
                 status=m.status,
                 joined_at=m.joined_at.strftime("%b %d, %Y")
             )

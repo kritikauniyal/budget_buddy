@@ -144,7 +144,8 @@ class GroupMemberOut(BaseModel):
     full_name: str
     email: str
     phone: Optional[str] = None
-    role: str  # admin, member
+    role: str  # admin, member, guest
+    is_guest: bool = False
     status: str
     joined_at: str
 
@@ -161,6 +162,7 @@ class GroupOut(BaseModel):
     my_role: str
     total_expense: float
     my_balance: float
+    created_invitations: Optional[List[Dict[str, Any]]] = None
 
 class GroupExpenseSplitCreate(BaseModel):
     user_id: int
@@ -276,6 +278,7 @@ class GroupInvitationOut(BaseModel):
     group_name: str
     group_type: str
     invited_by_name: str
+    invited_user_id: Optional[int] = None
     invitee_name: Optional[str] = None
     invitee_email: Optional[str] = None
     invitee_phone: Optional[str] = None
@@ -283,6 +286,10 @@ class GroupInvitationOut(BaseModel):
     invite_link: str
     status: str
     is_registered: bool
+    is_guest: bool = False
+    membership_status: str = "not_joined"
+    accepted_at: Optional[str] = None
+    declined_at: Optional[str] = None
     created_at: str
 
 class EligibleFriendOut(BaseModel):
@@ -295,6 +302,10 @@ class EligibleFriendOut(BaseModel):
 
 class GuestJoinRequest(BaseModel):
     guest_name: str
+    phone: Optional[str] = None
+
+class GuestRestoreRequest(BaseModel):
+    recovery_code: str
     phone: Optional[str] = None
 
 

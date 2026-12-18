@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Users, CheckCircle2, AlertCircle, ArrowRight, Lock, Mail, User, Phone, X, Eye, EyeOff } from "lucide-react";
+import { Users, CheckCircle2, AlertCircle, ArrowRight, Lock, Mail, User, Phone, X, Eye, EyeOff, KeyRound } from "lucide-react";
 import api from "../../services/api";
 import { useAuth } from "../../context/AuthContext";
 import { confirmAction } from "../../utils/swal";
@@ -9,14 +9,15 @@ export default function InvitePreviewSheet({
   onJoinSuccess,
   onOpenGroup,
   onClose,
+  onOpenRestore,
 }) {
-  const { user, isAuthenticated, login, register, setAuthSession } = useAuth();
+  const { user, isAuthenticated, login, register, setGuestSession } = useAuth();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [declined, setDeclined] = useState(false);
 
-  // Inline Auth State for Unauthenticated Users
+  // Inline Auth State (only shown for universal share links or registered-user invites)
   const [showAuthInline, setShowAuthInline] = useState(false);
   const [authMode, setAuthMode] = useState("guest"); // 'guest' | 'login' | 'register'
   const [guestName, setGuestName] = useState(invite?.invitee_name || "");
@@ -32,24 +33,61 @@ export default function InvitePreviewSheet({
   if (!invite) return null;
 
   const isAlreadyMember = Boolean(invite.is_already_member);
-  const isExpired = Boolean(invite.is_expired);
+  const isAlreadyUsed = Boolean(invite.is_already_used);
+  const isExpired = Boolean(invite.is_expired || invite.status === "expired");
   const isCancelled = invite.status === "cancelled";
+  const isDeclined = invite.status === "declined" || invite.status === "rejected";
+
+  // Targeted Guest Invite: backend already identified the guest (e.g. Chhotu, is_guest=1)
+  const isTargetedGuestInvite = Boolean(invite.is_guest_invite && !invite.is_universal_share);
 
   // Handle Accept & Join
   const handleAccept = async () => {
+    setError("");
+
+    // Case 1: Targeted Guest Invitation (e.g. Chhotu opens WhatsApp link)
+    if (isTargetedGuestInvite && (!isAuthenticated || user?.is_guest)) {
+      setLoading(true);
+      try {
+        const res = await api.acceptInvitation(invite.token);
+        if (res.user) {
+          setGuestSession(res.user, res.recovery_code || null);
+        }
+        localStorage.removeItem("budget_buddy_pending_invite");
+        window.history.replaceState({}, document.title, "/");
+        if (onJoinSuccess) {
+          onJoinSuccess(res);
+        }
+      } catch (err) {
+        setError(err.message || "Failed to accept invitation. Please try again.");
+        setLoading(false);
+      }
+      return;
+    }
+
+    // If Admin opened their own targeted guest link in the same logged-in browser
+    if (isTargetedGuestInvite && isAuthenticated && invite.is_inviter_self) {
+      setError("You are currently signed in as the group admin. Open this WhatsApp link in an Incognito/Private browser window to test joining as " + (invite.invited_user_name || "your guest") + ".");
+      return;
+    }
+
+    // Case 2: Universal share link or registered account invite while not logged in
     if (!isAuthenticated) {
-      // Store token so session is never lost
       localStorage.setItem("budget_buddy_pending_invite", invite.token);
+      setAuthMode(invite.is_guest_invite ? "guest" : "login");
       setShowAuthInline(true);
       return;
     }
 
+    // Case 3: Already signed-in user accepting invitation
     setLoading(true);
-    setError("");
     try {
       const res = await api.acceptInvitation(invite.token);
+      if (res.user && res.is_guest_session) {
+        setGuestSession(res.user, res.recovery_code || null);
+      }
       localStorage.removeItem("budget_buddy_pending_invite");
-      window.history.replaceState({}, document.title, window.location.pathname.replace(/\/invite\/[a-zA-Z0-9_-]+/, "/"));
+      window.history.replaceState({}, document.title, "/");
       if (onJoinSuccess) {
         onJoinSuccess(res);
       }
@@ -59,7 +97,7 @@ export default function InvitePreviewSheet({
     }
   };
 
-  // Handle Guest Join Submit
+  // Handle Guest Join Submit (for universal share links)
   const handleGuestJoin = async (e) => {
     e.preventDefault();
     if (!guestName.trim()) {
@@ -73,13 +111,15 @@ export default function InvitePreviewSheet({
         guest_name: guestName.trim(),
         phone: guestPhone.trim() || null,
       });
-      setAuthSession(data.access_token, data.user);
+      setGuestSession(data.user, data.recovery_code || null);
       localStorage.removeItem("budget_buddy_pending_invite");
-      window.history.replaceState({}, document.title, window.location.pathname.replace(/\/invite\/[a-zA-Z0-9_-]+/, "/"));
+      window.history.replaceState({}, document.title, "/");
       if (onJoinSuccess) {
         onJoinSuccess({
           group_id: data.group_id,
           group_name: data.group_name,
+          recovery_code: data.recovery_code,
+          user: data.user,
         });
       }
     } catch (err) {
@@ -105,23 +145,19 @@ export default function InvitePreviewSheet({
     try {
       await api.declineInvitation(invite.token);
       localStorage.removeItem("budget_buddy_pending_invite");
-      window.history.replaceState({}, document.title, window.location.pathname.replace(/\/invite\/[a-zA-Z0-9_-]+/, "/"));
+      window.history.replaceState({}, document.title, "/");
       setDeclined(true);
       setTimeout(() => {
         if (onClose) onClose();
-      }, 1500);
+      }, 1800);
     } catch (err) {
-      // Even if API errors (e.g. network), dismiss for user gracefully
-      setDeclined(true);
-      setTimeout(() => {
-        if (onClose) onClose();
-      }, 1200);
+      setError(err.message || "Could not decline invitation.");
     } finally {
       setLoading(false);
     }
   };
 
-  // Handle Inline Auth Submit
+  // Handle Inline Registered Auth Submit
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError("");
@@ -153,12 +189,11 @@ export default function InvitePreviewSheet({
         );
       } else {
         await login(authEmail.trim().toLowerCase(), authPassword);
-        // Explicitly accept invite after login
         await api.acceptInvitation(invite.token);
       }
 
       localStorage.removeItem("budget_buddy_pending_invite");
-      window.history.replaceState({}, document.title, window.location.pathname.replace(/\/invite\/[a-zA-Z0-9_-]+/, "/"));
+      window.history.replaceState({}, document.title, "/");
 
       if (onJoinSuccess) {
         onJoinSuccess({
@@ -176,33 +211,34 @@ export default function InvitePreviewSheet({
     <div
       className="invite-sheet-backdrop"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !loading && !authLoading) {
+        if (e.target === e.currentTarget && !loading && !authLoading && isAuthenticated) {
           if (onClose) onClose();
         }
       }}
     >
       <div className="invite-sheet-card">
-        {/* Safe Dismiss close button in header */}
-        <button
-          type="button"
-          onClick={onClose}
-          style={{
-            position: "absolute",
-            top: "16px",
-            right: "16px",
-            background: "none",
-            border: "none",
-            color: "#94a3b8",
-            cursor: "pointer",
-            padding: "4px"
-          }}
-          aria-label="Close"
-        >
-          <X size={20} />
-        </button>
+        {isAuthenticated && (
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              position: "absolute",
+              top: "16px",
+              right: "16px",
+              background: "none",
+              border: "none",
+              color: "#94a3b8",
+              cursor: "pointer",
+              padding: "4px"
+            }}
+            aria-label="Close"
+          >
+            <X size={20} />
+          </button>
+        )}
 
         {/* DECLINED STATE */}
-        {declined ? (
+        {declined || isDeclined ? (
           <div style={{ padding: "20px 0" }}>
             <div
               style={{
@@ -221,9 +257,17 @@ export default function InvitePreviewSheet({
             <h3 style={{ fontSize: "1.2rem", fontWeight: 700, color: "#1e293b", margin: "0 0 8px" }}>
               Invitation Declined
             </h3>
-            <p style={{ fontSize: "0.9rem", color: "#64748b", margin: 0 }}>
-              You have declined the invitation to join "{invite.group_name}".
+            <p style={{ fontSize: "0.9rem", color: "#64748b", margin: "0 0 20px", lineHeight: 1.5 }}>
+              You have declined the invitation to join "{invite.group_name}". You have not been added to the group.
             </p>
+            <button
+              type="button"
+              className="invite-btn-decline"
+              style={{ width: "100%", padding: "12px 20px" }}
+              onClick={onClose}
+            >
+              Close
+            </button>
           </div>
         ) : isExpired || isCancelled ? (
           /* EXPIRED OR CANCELLED STATE */
@@ -280,7 +324,7 @@ export default function InvitePreviewSheet({
               Already in "{invite.group_name}"
             </h2>
             <p style={{ fontSize: "0.92rem", color: "#475569", margin: "0 0 24px", lineHeight: 1.5 }}>
-              You are already an active member of this group. Tap below to access your shared expenses and balances.
+              You are already an active member of this group. Tap below to open your shared group inbox.
             </p>
             <button
               type="button"
@@ -291,11 +335,56 @@ export default function InvitePreviewSheet({
               }}
             >
               <ArrowRight size={18} />
-              <span>Open Group Dashboard</span>
+              <span>Open Group Inbox</span>
             </button>
           </div>
+        ) : isAlreadyUsed ? (
+          /* SINGLE-USE TOKEN ALREADY USED STATE */
+          <div style={{ padding: "16px 0" }}>
+            <div
+              style={{
+                width: "56px",
+                height: "56px",
+                borderRadius: "50%",
+                background: "#fef3c7",
+                color: "#d97706",
+                display: "grid",
+                placeItems: "center",
+                margin: "0 auto 16px",
+              }}
+            >
+              <Lock size={26} />
+            </div>
+            <h3 style={{ fontSize: "1.2rem", fontWeight: 700, color: "#1e293b", margin: "0 0 8px" }}>
+              Invitation Link Already Used
+            </h3>
+            <p style={{ fontSize: "0.9rem", color: "#64748b", margin: "0 0 20px", lineHeight: 1.5 }}>
+              This invitation to "{invite.group_name}" has already been accepted. For security, invitation links are single-use.
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              {onOpenRestore && (
+                <button
+                  type="button"
+                  className="invite-btn-accept"
+                  style={{ width: "100%", padding: "12px 18px" }}
+                  onClick={onOpenRestore}
+                >
+                  <KeyRound size={16} />
+                  <span>Restore My Guest Access</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="invite-btn-decline"
+                style={{ width: "100%", padding: "12px 18px" }}
+                onClick={onClose}
+              >
+                Close
+              </button>
+            </div>
+          </div>
         ) : showAuthInline ? (
-          /* INLINE AUTH FORM FOR UNAUTHENTICATED USERS */
+          /* INLINE AUTH FORM FOR UNIVERSAL LINKS OR REGISTERED ACCOUNTS */
           <div style={{ textAlign: "left", padding: "4px 0" }}>
             <div style={{ textAlign: "center", marginBottom: "16px" }}>
               <div
@@ -316,11 +405,14 @@ export default function InvitePreviewSheet({
                 Join "{invite.group_name}"
               </h3>
               <p style={{ fontSize: "0.85rem", color: "#64748b", margin: 0 }}>
-                {authMode === "register" ? "Create an account to join instantly" : "Sign in to join instantly"}
+                {authMode === "guest"
+                  ? "Enter your name to join immediately as a guest"
+                  : authMode === "register"
+                  ? "Create an account to join instantly"
+                  : "Sign in to join instantly"}
               </p>
             </div>
 
-            {/* Toggle Guest Join / Login / Register */}
             <div
               style={{
                 display: "grid",
@@ -333,10 +425,7 @@ export default function InvitePreviewSheet({
             >
               <button
                 type="button"
-                onClick={() => {
-                  setAuthMode("guest");
-                  setAuthError("");
-                }}
+                onClick={() => { setAuthMode("guest"); setAuthError(""); }}
                 style={{
                   padding: "8px 4px",
                   borderRadius: "8px",
@@ -353,10 +442,7 @@ export default function InvitePreviewSheet({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setAuthMode("login");
-                  setAuthError("");
-                }}
+                onClick={() => { setAuthMode("login"); setAuthError(""); }}
                 style={{
                   padding: "8px 4px",
                   borderRadius: "8px",
@@ -373,10 +459,7 @@ export default function InvitePreviewSheet({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setAuthMode("register");
-                  setAuthError("");
-                }}
+                onClick={() => { setAuthMode("register"); setAuthError(""); }}
                 style={{
                   padding: "8px 4px",
                   borderRadius: "8px",
@@ -410,7 +493,7 @@ export default function InvitePreviewSheet({
                     <input
                       type="text"
                       required
-                      placeholder="e.g. Rahul Sharma"
+                      placeholder="e.g. Chhotu"
                       value={guestName}
                       onChange={(e) => setGuestName(e.target.value)}
                       style={{ width: "100%", padding: "10px 12px 10px 36px", borderRadius: "10px", border: "1px solid #cbd5e1", fontSize: "0.88rem" }}
@@ -435,21 +518,11 @@ export default function InvitePreviewSheet({
                 </div>
 
                 <div style={{ display: "flex", gap: "10px", marginTop: "8px" }}>
-                  <button
-                    type="button"
-                    className="invite-btn-decline"
-                    onClick={() => setShowAuthInline(false)}
-                    style={{ flex: 1, padding: "12px" }}
-                  >
+                  <button type="button" className="invite-btn-decline" onClick={() => setShowAuthInline(false)} style={{ flex: 1, padding: "12px" }}>
                     Back
                   </button>
-                  <button
-                    type="submit"
-                    className="invite-btn-accept"
-                    disabled={authLoading}
-                    style={{ flex: 2, padding: "12px" }}
-                  >
-                    {authLoading ? "Joining..." : "Enter Group Now"}
+                  <button type="submit" className="invite-btn-accept" disabled={authLoading} style={{ flex: 2, padding: "12px" }}>
+                    {authLoading ? "Joining..." : "Accept & Enter Group"}
                   </button>
                 </div>
               </form>
@@ -516,20 +589,10 @@ export default function InvitePreviewSheet({
                 </div>
 
                 <div style={{ display: "flex", gap: "10px", marginTop: "8px" }}>
-                  <button
-                    type="button"
-                    className="invite-btn-decline"
-                    onClick={() => setShowAuthInline(false)}
-                    style={{ flex: 1, padding: "12px" }}
-                  >
+                  <button type="button" className="invite-btn-decline" onClick={() => setShowAuthInline(false)} style={{ flex: 1, padding: "12px" }}>
                     Back
                   </button>
-                  <button
-                    type="submit"
-                    className="invite-btn-accept"
-                    disabled={authLoading}
-                    style={{ flex: 2, padding: "12px" }}
-                  >
+                  <button type="submit" className="invite-btn-accept" disabled={authLoading} style={{ flex: 2, padding: "12px" }}>
                     {authLoading ? "Please wait..." : authMode === "register" ? "Join Group" : "Sign In & Join"}
                   </button>
                 </div>
@@ -537,9 +600,8 @@ export default function InvitePreviewSheet({
             )}
           </div>
         ) : (
-          /* STANDARD DIRECT PREVIEW SHEET (MATCHES ATTACHED SCREENSHOT EXACTLY) */
+          /* DIRECT WELCOME PREVIEW SHEET */
           <div>
-            {/* Top Avatar Icon matching reference screenshot */}
             <div
               style={{
                 width: "56px",
@@ -549,36 +611,55 @@ export default function InvitePreviewSheet({
                 color: "#6366f1",
                 display: "grid",
                 placeItems: "center",
-                margin: "0 auto 20px",
+                margin: "0 auto 16px",
               }}
             >
               <Users size={28} />
             </div>
 
-            {/* Title */}
+            {invite.invited_user_name && (
+              <div
+                style={{
+                  display: "inline-block",
+                  padding: "4px 12px",
+                  borderRadius: "20px",
+                  background: "#f5f3ff",
+                  color: "#6366f1",
+                  fontSize: "0.82rem",
+                  fontWeight: 700,
+                  marginBottom: "10px",
+                }}
+              >
+                Welcome, {invite.invited_user_name}!
+              </div>
+            )}
+
             <h2
               style={{
-                fontSize: "1.45rem",
+                fontSize: "1.42rem",
                 fontWeight: 800,
                 color: "#0f172a",
-                margin: "0 0 14px",
+                margin: "0 0 12px",
                 letterSpacing: "-0.3px",
               }}
             >
-              Join "{invite.group_name}"?
+              {invite.group_name}
             </h2>
 
-            {/* Description matching screenshot */}
             <p
               style={{
                 fontSize: "0.96rem",
                 color: "#475569",
                 lineHeight: 1.55,
-                margin: "0 0 28px",
+                margin: "0 0 24px",
               }}
             >
-              <strong style={{ color: "#0f172a" }}>{invite.invited_by_name || "A friend"}</strong> invited you to join their{" "}
-              <strong style={{ color: "#0f172a" }}>{invite.group_type || "Friends"}</strong> group on Budget Buddy to share expenses and split balances.
+              You are invited to join <strong style={{ color: "#0f172a" }}>{invite.group_name}</strong> by{" "}
+              <strong style={{ color: "#0f172a" }}>{invite.invited_by_name || "Group Admin"}</strong>.
+              <span style={{ display: "block", fontSize: "0.84rem", color: "#64748b", marginTop: "6px" }}>
+                {invite.group_type || "Friends"} group • {invite.member_count || 1}{" "}
+                {(invite.member_count || 1) === 1 ? "member" : "members"} • Share expenses & split balances effortlessly
+              </span>
             </p>
 
             {error && (
@@ -587,7 +668,6 @@ export default function InvitePreviewSheet({
               </div>
             )}
 
-            {/* Bottom Actions Row matching reference screenshot */}
             <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
               <button
                 type="button"
@@ -600,13 +680,13 @@ export default function InvitePreviewSheet({
                   border: "1.5px solid #e2e8f0",
                   color: "#0f172a",
                   borderRadius: "14px",
-                  padding: "14px 18px",
+                  padding: "14px 16px",
                   fontWeight: 600,
-                  fontSize: "0.95rem",
+                  fontSize: "0.92rem",
                   cursor: "pointer",
                 }}
               >
-                Decline
+                Decline Invitation
               </button>
 
               <button
@@ -615,14 +695,14 @@ export default function InvitePreviewSheet({
                 disabled={loading}
                 onClick={handleAccept}
                 style={{
-                  flex: "1.8 1 0%",
+                  flex: "1.5 1 0%",
                   background: "#6366f1",
                   border: "none",
                   color: "#ffffff",
                   borderRadius: "14px",
-                  padding: "14px 20px",
+                  padding: "14px 18px",
                   fontWeight: 600,
-                  fontSize: "0.95rem",
+                  fontSize: "0.92rem",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -632,7 +712,7 @@ export default function InvitePreviewSheet({
                 }}
               >
                 <CheckCircle2 size={18} />
-                <span>{loading ? "Joining..." : "Accept & Join Group"}</span>
+                <span>{loading ? "Joining..." : "Accept Invitation"}</span>
               </button>
             </div>
           </div>
@@ -641,4 +721,3 @@ export default function InvitePreviewSheet({
     </div>
   );
 }
-

@@ -177,6 +177,7 @@ class GroupInvitation(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
     invited_by = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    invited_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     invitee_name = Column(String(150), nullable=True)
     invitee_email = Column(String(255), nullable=True, index=True)
     invitee_phone = Column(String(50), nullable=True, index=True)
@@ -190,6 +191,24 @@ class GroupInvitation(Base):
     # Relationships
     group = relationship("Group", back_populates="invitations")
     inviter = relationship("User", foreign_keys=[invited_by])
+    invited_user = relationship("User", foreign_keys=[invited_user_id])
+
+
+class GuestSession(Base):
+    __tablename__ = "guest_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_token_hash = Column(String(128), unique=True, index=True, nullable=False)
+    recovery_code_hash = Column(String(128), nullable=True, index=True)
+    invitation_id = Column(Integer, ForeignKey("group_invitations.id", ondelete="SET NULL"), nullable=True)
+    is_revoked = Column(Boolean, default=False)
+    expires_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+    invitation = relationship("GroupInvitation", foreign_keys=[invitation_id])
 
 
 class GroupExpense(Base):

@@ -15,7 +15,7 @@ import {
   ChevronDown,
   ChevronUp,
   MessageSquare,
-  Sparkles,
+  SlidersHorizontal,
   DollarSign
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
@@ -165,32 +165,40 @@ export default function ProfilePage() {
       </div>
 
       {/* TABS NAVIGATION */}
-      <div style={{ display: "flex", gap: "8px", borderBottom: "1px solid #e2e8f0", paddingBottom: "12px", marginBottom: "20px", overflowX: "auto" }}>
+      <div style={{ display: "flex", gap: "8px", borderBottom: "1px solid var(--border-color, #E2E8F0)", paddingBottom: "12px", marginBottom: "20px", overflowX: "auto" }}>
         {[
-          { id: "profile", label: "👤 Profile" },
-          { id: "settings", label: "⚙️ Preferences" },
-          { id: "security", label: "🔒 Security" },
-          { id: "help", label: "❓ Help & Support" },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            style={{
-              padding: "8px 16px",
-              borderRadius: "20px",
-              border: activeTab === tab.id ? "2px solid #7557E8" : "1px solid #cbd5e1",
-              background: activeTab === tab.id ? "#7557E8" : "#fff",
-              color: activeTab === tab.id ? "#fff" : "#475569",
-              fontWeight: activeTab === tab.id ? 700 : 500,
-              cursor: "pointer",
-              fontSize: "0.88rem",
-              whiteSpace: "nowrap"
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+          { id: "profile", label: "Profile", Icon: User },
+          { id: "settings", label: "Preferences", Icon: SlidersHorizontal },
+          { id: "security", label: "Security", Icon: ShieldCheck },
+          { id: "help", label: "Help & Support", Icon: HelpCircle },
+        ].map((tab) => {
+          const IconComp = tab.Icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "8px 16px",
+                borderRadius: "10px",
+                border: isActive ? "1px solid #4F46E5" : "1px solid #E2E8F0",
+                background: isActive ? "#4F46E5" : "var(--bg-surface, #fff)",
+                color: isActive ? "#fff" : "var(--text-muted, #475569)",
+                fontWeight: isActive ? 600 : 500,
+                cursor: "pointer",
+                fontSize: "0.86rem",
+                whiteSpace: "nowrap"
+              }}
+            >
+              <IconComp size={15} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* TAB 1: PROFILE */}
@@ -241,8 +249,8 @@ export default function ProfilePage() {
                   style={{ opacity: 0.7, cursor: "not-allowed" }}
                 />
               </div>
-              <span style={{ fontSize: "0.75rem", color: "#10b981", marginTop: "2px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                <CheckCircle2 size={12} /> Verified Account
+              <span style={{ fontSize: "0.75rem", color: user?.is_guest ? "#0D9488" : "#10B981", marginTop: "2px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                <CheckCircle2 size={12} /> {user?.is_guest ? "Guest Group Access Account" : "Verified Account"}
               </span>
             </div>
 
@@ -331,7 +339,7 @@ export default function ProfilePage() {
                     type="checkbox"
                     checked={notifyExpenses}
                     onChange={(e) => setNotifyExpenses(e.target.checked)}
-                    style={{ width: "18px", height: "18px", accentColor: "#7557E8" }}
+                    style={{ width: "18px", height: "18px", accentColor: "#4F46E5" }}
                   />
                   <span>Notify when someone adds a group expense</span>
                 </label>
@@ -340,7 +348,7 @@ export default function ProfilePage() {
                     type="checkbox"
                     checked={notifySettlements}
                     onChange={(e) => setNotifySettlements(e.target.checked)}
-                    style={{ width: "18px", height: "18px", accentColor: "#7557E8" }}
+                    style={{ width: "18px", height: "18px", accentColor: "#4F46E5" }}
                   />
                   <span>Notify when a friend records a settlement</span>
                 </label>
@@ -356,9 +364,38 @@ export default function ProfilePage() {
           <div className="panel-heading">
             <div>
               <h3>Account Security</h3>
-              <p>Keep your account safe with a strong password</p>
+              <p>
+                {user?.is_guest
+                  ? "Guest access session security and recovery"
+                  : "Keep your account safe with a strong password"}
+              </p>
             </div>
           </div>
+
+          {user?.is_guest ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              <div
+                style={{
+                  padding: "16px",
+                  borderRadius: "12px",
+                  background: "#EEF2FF",
+                  border: "1px solid #C7D2FE",
+                  color: "#172554",
+                  fontSize: "0.9rem",
+                  lineHeight: 1.5
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "6px" }}>
+                  <ShieldCheck size={18} color="#4F46E5" />
+                  <span>Active HTTP-Only Guest Session</span>
+                </div>
+                <p style={{ margin: 0, color: "#475569", fontSize: "0.85rem" }}>
+                  You joined using a secure group invitation link. Your browser holds an encrypted session cookie restricted strictly to your invited groups. If your session expires, ask your group admin for a restore link or use your personal recovery code.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
 
           {passMsg && (
             <div className="auth-alert success" style={{ marginBottom: "16px", background: "#f0fdf4", color: "#166534", padding: "10px 14px", borderRadius: "8px", border: "1px solid #bbf7d0", display: "flex", gap: "8px", alignItems: "center" }}>
@@ -425,6 +462,8 @@ export default function ProfilePage() {
               {savingPass ? "Updating Password..." : "Update Password"}
             </button>
           </form>
+            </>
+          )}
         </section>
       )}
 

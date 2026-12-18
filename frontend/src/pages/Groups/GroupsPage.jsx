@@ -16,6 +16,7 @@ import api from "../../services/api";
 import GroupDetailView from "./GroupDetailView";
 import CreateGroupModal from "./CreateGroupModal";
 import InvitationsModal from "./InvitationsModal";
+import { getGroupVisuals } from "../../utils/icons";
 
 export default function GroupsPage({
   currentUser,
@@ -26,18 +27,26 @@ export default function GroupsPage({
 }) {
   const [groups, setGroups] = useState([]);
   const [selectedGroupId, setSelectedGroupId] = useState(propGroupId);
+  const [detailInitialTab, setDetailInitialTab] = useState(initialTab || "expenses");
   const [pendingInvitesCount, setPendingInvitesCount] = useState(0);
   const [filter, setFilter] = useState("all"); // 'all' | 'owe' | 'receive' | 'settled'
+  const isGuest = Boolean(currentUser?.is_guest);
 
   useEffect(() => {
     setSelectedGroupId(propGroupId);
   }, [propGroupId]);
 
   useEffect(() => {
-    if (externalAddTrigger && !selectedGroupId) {
+    if (initialTab) {
+      setDetailInitialTab(initialTab);
+    }
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (externalAddTrigger && !selectedGroupId && !isGuest) {
       setShowCreateModal(true);
     }
-  }, [externalAddTrigger, selectedGroupId]);
+  }, [externalAddTrigger, selectedGroupId, isGuest]);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -77,24 +86,21 @@ export default function GroupsPage({
 
   const handleGroupCreated = (newGroup) => {
     setGroups((prev) => [newGroup, ...prev]);
+    // If friends were invited during creation, open Members tab so admin can immediately share WhatsApp links
+    if (newGroup?.created_invitations && newGroup.created_invitations.length > 0) {
+      setDetailInitialTab("members");
+    } else {
+      setDetailInitialTab("expenses");
+    }
     handleSelectGroup(newGroup.id);
   };
 
   const handleInvitationAccepted = (newGroupId) => {
     loadGroupsData();
     if (newGroupId) {
+      setDetailInitialTab("expenses");
       handleSelectGroup(newGroupId);
     }
-  };
-
-  const getGroupIcon = (type = "") => {
-    const t = type.toLowerCase();
-    if (t.includes("room") || t.includes("hostel") || t.includes("flat")) return { emoji: "🏠", bg: "#eff6ff", color: "#3b82f6" };
-    if (t.includes("trip") || t.includes("travel")) return { emoji: "✈️", bg: "#fef3c7", color: "#d97706" };
-    if (t.includes("couple")) return { emoji: "💑", bg: "#fce7f3", color: "#ec4899" };
-    if (t.includes("family")) return { emoji: "👨‍👩‍👧", bg: "#f3e8ff", color: "#a855f7" };
-    if (t.includes("office") || t.includes("work")) return { emoji: "💼", bg: "#e0f2fe", color: "#0284c7" };
-    return { emoji: "👥", bg: "#f5f3ff", color: "#7557E8" };
   };
 
   // If a group is selected, render the detailed view
@@ -104,8 +110,9 @@ export default function GroupsPage({
         groupId={selectedGroupId}
         currentUser={currentUser}
         externalAddTrigger={externalAddTrigger}
-        initialTab={initialTab || "expenses"}
+        initialTab={detailInitialTab || "expenses"}
         onBack={() => {
+          setDetailInitialTab("expenses");
           handleSelectGroup(null);
           loadGroupsData();
         }}
@@ -143,28 +150,31 @@ export default function GroupsPage({
             <RefreshCw size={15} className={refreshing ? "spin-icon" : ""} />
           </button>
 
-          {/* Pending Invitations */}
-          <button
-            onClick={() => setShowInvitesModal(true)}
-            className="groups-header-pill invites"
-          >
-            <Mail size={15} />
-            <span>Invites</span>
-            {pendingInvitesCount > 0 && (
-              <span className="invites-badge-dot">
-                {pendingInvitesCount}
-              </span>
-            )}
-          </button>
+          {/* Pending Invitations & Create Group (Registered Users) */}
+          {!isGuest && (
+            <>
+              <button
+                onClick={() => setShowInvitesModal(true)}
+                className="groups-header-pill invites"
+              >
+                <Mail size={15} />
+                <span>Invites</span>
+                {pendingInvitesCount > 0 && (
+                  <span className="invites-badge-dot">
+                    {pendingInvitesCount}
+                  </span>
+                )}
+              </button>
 
-          {/* Create Group */}
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="groups-header-pill primary"
-          >
-            <Plus size={16} strokeWidth={2.4} />
-            <span>New Group</span>
-          </button>
+              <button
+                onClick={() => setShowCreateModal(true)}
+                className="groups-header-pill primary"
+              >
+                <Plus size={16} strokeWidth={2.4} />
+                <span>New Group</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -208,8 +218,10 @@ export default function GroupsPage({
 
       {/* Groups List */}
       {loading ? (
-        <div style={{ textAlign: "center", padding: "60px 20px", color: "#64748b" }}>
-          <div style={{ fontSize: "36px", marginBottom: "12px" }}>👥</div>
+        <div style={{ textAlign: "center", padding: "60px 20px", color: "#64748B" }}>
+          <div style={{ width: "48px", height: "48px", borderRadius: "14px", background: "#EEF2FF", color: "#4F46E5", display: "grid", placeItems: "center", margin: "0 auto 12px" }}>
+            <Users size={24} />
+          </div>
           <h3>Loading your groups...</h3>
         </div>
       ) : filteredGroups.length > 0 ? (
@@ -217,7 +229,8 @@ export default function GroupsPage({
           {filteredGroups.map((g) => {
             const isOwed = g.my_balance > 0.01;
             const owes = g.my_balance < -0.01;
-            const iconInfo = getGroupIcon(g.group_type);
+            const { Icon: GroupIcon, bg, color } = getGroupVisuals(g.group_type);
+            const totalExp = g.total_expense ?? g.total_expenses ?? 0;
 
             return (
               <div
@@ -229,9 +242,9 @@ export default function GroupsPage({
                   <div className="group-card-header">
                     <div
                       className="group-avatar-box"
-                      style={{ background: iconInfo.bg, color: iconInfo.color }}
+                      style={{ background: bg, color }}
                     >
-                      {iconInfo.emoji}
+                      <GroupIcon size={22} />
                     </div>
 
                     <div className="group-info-meta">
@@ -246,18 +259,18 @@ export default function GroupsPage({
                     <span
                       className="group-role-badge"
                       style={{
-                        background: g.my_role === "admin" ? "rgba(34, 184, 160, 0.12)" : "#f1f5f9",
-                        color: g.my_role === "admin" ? "#0f766e" : "#64748b"
+                        background: g.my_role === "admin" ? "#F0FDFA" : g.my_role === "guest" ? "#EEF2FF" : "#F1F5F9",
+                        color: g.my_role === "admin" ? "#0D9488" : g.my_role === "guest" ? "#4F46E5" : "#64748B"
                       }}
                     >
-                      {g.my_role === "admin" ? "Admin" : "Member"}
+                      {g.my_role === "admin" ? "Admin" : g.my_role === "guest" ? "Guest" : "Member"}
                     </span>
                   </div>
 
                   {g.description && (
                     <p style={{
                       fontSize: "0.82rem",
-                      color: "#64748b",
+                      color: "#64748B",
                       margin: "10px 0 0",
                       lineHeight: 1.4,
                       display: "-webkit-box",
@@ -273,7 +286,7 @@ export default function GroupsPage({
                 <div className="group-card-footer">
                   <div>
                     <span className="group-spend-meta">
-                      Total: ₹{g.total_expenses ? g.total_expenses.toLocaleString("en-IN") : "0"}
+                      Total: ₹{totalExp.toLocaleString("en-IN")}
                     </span>
                   </div>
 
@@ -290,10 +303,13 @@ export default function GroupsPage({
                           <span>-₹{Math.abs(g.my_balance).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
                         </>
                       ) : (
-                        <span>Settled ✨</span>
+                        <>
+                          <CheckCircle2 size={13} />
+                          <span>Settled</span>
+                        </>
                       )}
                     </span>
-                    <ChevronRight size={17} color="#94a3b8" />
+                    <ChevronRight size={17} color="#94A3B8" />
                   </div>
                 </div>
               </div>
@@ -302,39 +318,43 @@ export default function GroupsPage({
         </div>
       ) : (
         <div style={{
-          background: "#ffffff",
-          borderRadius: "20px",
-          padding: "50px 20px",
+          background: "#FFFFFF",
+          borderRadius: "16px",
+          padding: "44px 20px",
           textAlign: "center",
-          border: "1px solid #f1f5f9",
-          boxShadow: "0 4px 20px rgba(0, 0, 0, 0.03)"
+          border: "1px solid #E2E8F0",
+          boxShadow: "0 2px 10px rgba(15, 23, 42, 0.03)"
         }}>
           <div style={{
-            width: "64px",
-            height: "64px",
-            borderRadius: "20px",
-            background: "rgba(117, 87, 232, 0.12)",
-            color: "#7557E8",
+            width: "56px",
+            height: "56px",
+            borderRadius: "16px",
+            background: "#EEF2FF",
+            color: "#4F46E5",
             display: "grid",
             placeItems: "center",
-            margin: "0 auto 16px"
+            margin: "0 auto 14px"
           }}>
-            <Users size={32} />
+            <Users size={26} />
           </div>
-          <h3 style={{ margin: "0 0 6px", fontSize: "1.25rem", fontWeight: 700 }}>
+          <h3 style={{ margin: "0 0 6px", fontSize: "1.15rem", fontWeight: 700, color: "#0F172A" }}>
             {filter === "all" ? "No shared groups yet" : "No groups matching filter"}
           </h3>
-          <p style={{ margin: "0 auto 20px", maxWidth: "420px", color: "#64748b", fontSize: "0.88rem", lineHeight: 1.5 }}>
-            Create a group for your room flatmates, hostel, trip, or dinner outing. Invite friends, log expenses, and settle up cleanly without spreadsheets!
+          <p style={{ margin: "0 auto 18px", maxWidth: "400px", color: "#64748B", fontSize: "0.86rem", lineHeight: 1.5 }}>
+            {isGuest
+              ? "You can view any group you've accepted an invitation to here."
+              : "Create a group for trips, roommates, or shared outings. Invite friends via WhatsApp and split balances cleanly."}
           </p>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="primary-button"
-            style={{ padding: "10px 22px", borderRadius: "12px", display: "inline-flex", alignItems: "center", gap: "6px", margin: "0 auto" }}
-          >
-            <Plus size={18} />
-            <span>Create Your First Group</span>
-          </button>
+          {!isGuest && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="primary-button"
+              style={{ padding: "10px 20px", borderRadius: "10px", display: "inline-flex", alignItems: "center", gap: "6px", margin: "0 auto" }}
+            >
+              <Plus size={17} />
+              <span>Create Your First Group</span>
+            </button>
+          )}
         </div>
       )}
 

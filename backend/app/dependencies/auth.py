@@ -1,11 +1,68 @@
+import datetime
 from typing import Optional
-from fastapi import Depends, HTTPException, status, Header, Query
+from fastapi import Depends, HTTPException, status, Header, Query, Request
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models.models import User
-from app.utils.security import decode_access_token
+from app.models.models import User, GuestSession
+from app.utils.security import decode_access_token, hash_token, GUEST_COOKIE_NAME
+
+
+def _resolve_user_from_jwt(token: str, db: Session) -> Optional[User]:
+    payload = decode_access_token(token)
+    if payload is None:
+        return None
+
+    sub = payload.get("sub")
+    if sub is None:
+        return None
+
+    user = None
+    if str(sub).isdigit():
+        user = db.query(User).filter(User.id == int(sub)).first()
+    else:
+        user = db.query(User).filter(User.email == str(sub).lower().strip()).first()
+
+    if user is None and "user_id" in payload:
+        user = db.query(User).filter(User.id == int(payload["user_id"])).first()
+
+    return user
+
+
+def _resolve_guest_from_cookie(request: Request, db: Session) -> tuple[Optional[User], Optional[str]]:
+    """
+    Validates HTTP-only guest session cookie against guest_sessions table.
+    Returns (user, error_reason).
+    """
+    raw_cookie = request.cookies.get(GUEST_COOKIE_NAME)
+    if not raw_cookie:
+        return None, None
+
+    token_hash = hash_token(raw_cookie.strip())
+    gs = db.query(GuestSession).filter(GuestSession.session_token_hash == token_hash).first()
+    if not gs:
+        return None, "Invalid guest session"
+
+    now = datetime.datetime.utcnow()
+    if gs.is_revoked or gs.expires_at < now:
+        return None, "Guest session expired"
+
+    user = db.query(User).filter(User.id == gs.user_id, User.is_guest == True).first()
+    if not user or not user.is_active:
+        return None, "Guest account not found or inactive"
+
+    # Update last_seen_at periodically (every 5 minutes)
+    if not gs.last_seen_at or (now - gs.last_seen_at).total_seconds() > 300:
+        gs.last_seen_at = now
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+
+    return user, None
+
 
 def get_current_user(
+    request: Request,
     authorization: Optional[str] = Header(None),
     db: Session = Depends(get_db)
 ) -> User:
@@ -15,101 +72,78 @@ def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
 
-    if not authorization or not authorization.startswith("Bearer "):
-        raise credentials_exception
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ")[1]
+        user = _resolve_user_from_jwt(token, db)
+        if user is None:
+            raise credentials_exception
+        if not user.is_active:
+            raise HTTPException(status_code=400, detail="Inactive user account")
+        return user
 
-    token = authorization.split(" ")[1]
-    payload = decode_access_token(token)
-    if payload is None:
-        raise credentials_exception
+    # Fall back to HTTP-only Guest Session Cookie
+    guest_user, guest_err = _resolve_guest_from_cookie(request, db)
+    if guest_user:
+        return guest_user
+    if guest_err == "Guest session expired":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Guest session expired",
+        )
 
-    sub = payload.get("sub")
-    if sub is None:
-        raise credentials_exception
-
-    user = None
-    if str(sub).isdigit():
-        user = db.query(User).filter(User.id == int(sub)).first()
-    else:
-        user = db.query(User).filter(User.email == str(sub).lower().strip()).first()
-
-    if user is None and "user_id" in payload:
-        user = db.query(User).filter(User.id == int(payload["user_id"])).first()
-
-    if user is None:
-        raise credentials_exception
-
-    if not user.is_active:
-        raise HTTPException(status_code=400, detail="Inactive user account")
-
-    return user
+    raise credentials_exception
 
 
 def get_current_user_from_header_or_query(
+    request: Request,
     authorization: Optional[str] = Header(None),
     token: Optional[str] = Query(None),
     db: Session = Depends(get_db)
 ) -> User:
-    """Extracts user from Bearer header or fallback ?token= query parameter."""
+    """Extracts user from Bearer header, ?token= query parameter, or HTTP-only guest session cookie."""
     raw_token = None
     if authorization and authorization.startswith("Bearer "):
         raw_token = authorization.split(" ")[1]
     elif token:
         raw_token = token.strip()
 
-    if not raw_token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    if raw_token:
+        user = _resolve_user_from_jwt(raw_token, db)
+        if not user or not user.is_active:
+            raise HTTPException(status_code=401, detail="User account not found or inactive")
+        return user
 
-    payload = decode_access_token(raw_token)
-    if not payload or "sub" not in payload:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired authentication token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    guest_user, guest_err = _resolve_guest_from_cookie(request, db)
+    if guest_user:
+        return guest_user
 
-    sub = payload["sub"]
-    user = None
-    if str(sub).isdigit():
-        user = db.query(User).filter(User.id == int(sub)).first()
-    else:
-        user = db.query(User).filter(User.email == str(sub).lower().strip()).first()
-
-    if user is None and "user_id" in payload:
-        user = db.query(User).filter(User.id == int(payload["user_id"])).first()
-
-    if not user or not user.is_active:
-        raise HTTPException(status_code=401, detail="User account not found or inactive")
-
-    return user
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=guest_err or "Authentication required",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def get_optional_current_user(
+    request: Request,
     authorization: Optional[str] = Header(None),
     db: Session = Depends(get_db)
 ) -> Optional[User]:
-    """Extracts user if valid Bearer token provided, otherwise returns None."""
-    if not authorization or not authorization.startswith("Bearer "):
-        return None
-
-    try:
-        token = authorization.split(" ")[1]
-        payload = decode_access_token(token)
-        if payload and "sub" in payload:
-            sub = payload["sub"]
-            if str(sub).isdigit():
-                user = db.query(User).filter(User.id == int(sub)).first()
-            else:
-                user = db.query(User).filter(User.email == str(sub).lower().strip()).first()
+    """Extracts user if valid Bearer token or guest session cookie is provided, otherwise returns None."""
+    if authorization and authorization.startswith("Bearer "):
+        try:
+            token = authorization.split(" ")[1]
+            user = _resolve_user_from_jwt(token, db)
             if user and user.is_active:
                 return user
+        except Exception:
+            pass
+
+    try:
+        guest_user, _ = _resolve_guest_from_cookie(request, db)
+        if guest_user:
+            return guest_user
     except Exception:
         pass
 
     return None
-
-

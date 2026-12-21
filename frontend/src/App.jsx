@@ -19,6 +19,7 @@ const GroupsPage = lazy(() => import("./pages/Groups/GroupsPage"));
 const ReportsPage = lazy(() => import("./pages/Reports/ReportsPage"));
 const NotificationsPage = lazy(() => import("./pages/Notifications/NotificationsPage"));
 const ProfilePage = lazy(() => import("./pages/Profile/ProfilePage"));
+const MorePage = lazy(() => import("./pages/More/MorePage"));
 const AuthPage = lazy(() => import("./pages/Auth/AuthPage"));
 const OnboardingModal = lazy(() => import("./components/onboarding/OnboardingModal"));
 const InvitePreviewSheet = lazy(() => import("./components/invitations/InvitePreviewSheet"));
@@ -298,6 +299,8 @@ function MainApp() {
           );
         case "Profile":
           return <ProfilePage />;
+        case "More":
+          return <MorePage onNavigate={setActivePage} onLogout={handleLogout} />;
         case "Groups":
         default:
           return (
@@ -367,6 +370,8 @@ function MainApp() {
         return <NotificationsPage />;
       case "Profile":
         return <ProfilePage />;
+      case "More":
+        return <MorePage onNavigate={setActivePage} onLogout={handleLogout} />;
       default:
         return <Dashboard {...dashProps} />;
     }

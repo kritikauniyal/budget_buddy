@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import {
-  Menu,
   RefreshCw,
-  Search,
   Bell,
   LogIn,
   LogOut,
@@ -12,7 +10,17 @@ import {
   ChevronDown,
   ShieldCheck,
   Sun,
-  Moon
+  Moon,
+  Plus,
+  LayoutDashboard,
+  Receipt,
+  BarChart3,
+  Inbox,
+  TrendingUp,
+  ArrowLeftRight,
+  Tags,
+  Repeat,
+  MoreHorizontal
 } from "lucide-react";
 import FinMateLogo from "../common/FinMateLogo";
 
@@ -21,15 +29,18 @@ export default function Topbar({
   backend,
   onRefresh,
   isRefreshing,
-  onOpenSidebar,
   user,
   onOpenAuth,
   onLogout,
-  onNavigate
+  onNavigate,
+  onQuickAdd,
+  inGroupDetail = false
 }) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [isDark, setIsDark] = useState(() => localStorage.getItem("budget_buddy_theme") === "dark");
   const dropdownRef = useRef(null);
+  const moreRef = useRef(null);
 
   const isGuest = Boolean(user?.is_guest);
 
@@ -41,10 +52,19 @@ export default function Topbar({
     }
   }, [isDark]);
 
+  useEffect(() => {
+    const syncTheme = () => {
+      setIsDark(localStorage.getItem("budget_buddy_theme") === "dark");
+    };
+    window.addEventListener("finmate-theme-change", syncTheme);
+    return () => window.removeEventListener("finmate-theme-change", syncTheme);
+  }, []);
+
   const toggleTheme = () => {
     const next = !isDark;
     setIsDark(next);
     localStorage.setItem("budget_buddy_theme", next ? "dark" : "light");
+    window.dispatchEvent(new Event("finmate-theme-change"));
   };
 
   useEffect(() => {
@@ -52,10 +72,14 @@ export default function Topbar({
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setDropdownOpen(false);
       }
+      if (moreRef.current && !moreRef.current.contains(event.target)) {
+        setMoreOpen(false);
+      }
     };
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
         setDropdownOpen(false);
+        setMoreOpen(false);
       }
     };
 
@@ -67,42 +91,9 @@ export default function Topbar({
     };
   }, []);
 
-  const getPageSubtitle = (page) => {
-    if (isGuest && page === "Groups") {
-      return "View shared expenses, member balances, and settlements for your groups.";
-    }
-    switch (page) {
-      case "Dashboard":
-        return "Real-time overview of balances, cash flow, budgets, and shared groups.";
-      case "Groups":
-        return "Split shared expenses, track who owes whom, and settle balances.";
-      case "Income":
-        return "Track salary, freelance earnings, and incoming cash flows.";
-      case "Expenses":
-        return "Log daily spending with categories and receipt attachments.";
-      case "Transactions":
-        return "Complete ledger of personal inflows and outflows.";
-      case "Categories":
-        return "Manage custom expense and income categories.";
-      case "Budgets":
-        return "Set monthly limits and track budget utilization.";
-      case "Recurring":
-        return "Stay ahead of upcoming recurring bills and subscriptions.";
-      case "Reports":
-        return "Export spending statements and category breakdowns.";
-      case "Group Inbox":
-        return "Review and approve shared expense submissions.";
-      case "Notifications":
-        return "Budget alerts, invitations, and group expense activity.";
-      case "Profile":
-        return "Manage your account, appearance, and security settings.";
-      default:
-        return "Personal finance and shared group expense management.";
-    }
-  };
-
   const handleNav = (pageName) => {
     setDropdownOpen(false);
+    setMoreOpen(false);
     if (onNavigate) {
       onNavigate(pageName);
     }
@@ -110,10 +101,38 @@ export default function Topbar({
 
   const handleSignOut = () => {
     setDropdownOpen(false);
+    setMoreOpen(false);
     if (onLogout) {
       onLogout();
     }
   };
+
+  const primaryNavItems = isGuest
+    ? [
+        { id: "Groups", label: "Groups", icon: Users },
+        { id: "Group Inbox", label: "Group Inbox", icon: Inbox },
+        { id: "Notifications", label: "Activity", icon: Bell }
+      ]
+    : [
+        { id: "Dashboard", label: "Home", icon: LayoutDashboard },
+        { id: "Groups", label: "Groups", icon: Users },
+        { id: "Group Inbox", label: "Inbox", icon: Inbox },
+        { id: "Expenses", label: "Expenses", icon: Receipt },
+        { id: "Reports", label: "Reports", icon: BarChart3 },
+        { id: "Budgets", label: "Budgets", icon: PieChart }
+      ];
+
+  const secondaryNavItems = [
+    { id: "Income", label: "Income", sub: "Track cash inflows", icon: TrendingUp },
+    { id: "Transactions", label: "Transactions", sub: "Complete searchable ledger", icon: ArrowLeftRight },
+    { id: "Recurring", label: "Recurring Bills", sub: "Monthly bills & subscriptions", icon: Repeat },
+    { id: "Categories", label: "Categories", sub: "Manage spending tags", icon: Tags },
+    { id: "Notifications", label: "Activity", sub: "Alerts & updates", icon: Bell },
+    { id: "Profile", label: "Profile", sub: "Settings & security", icon: User }
+  ];
+
+  const secondaryPageIds = new Set(secondaryNavItems.map((i) => i.id));
+  const isSecondaryActive = secondaryPageIds.has(activePage) || activePage === "More";
 
   const isOnline = backend?.status === "success";
   const displayEmail =
@@ -121,34 +140,111 @@ export default function Topbar({
       ? "Guest Access"
       : user?.email || "";
 
+  const mobilePageTitle =
+    activePage === "Dashboard"
+      ? "FinMate"
+      : activePage === "Notifications"
+      ? "Activity"
+      : activePage;
+
   return (
-    <header className="topbar">
+    <header className="topbar topbar-unified">
       <div className="topbar-left">
+        {/* Desktop & Tablet Brand Logo */}
         <button
           type="button"
-          className="mobile-menu"
-          onClick={onOpenSidebar}
-          aria-label="Open Navigation Menu"
+          className="topbar-brand-btn"
+          onClick={() => handleNav(isGuest ? "Groups" : "Dashboard")}
+          aria-label="FinMate Home"
         >
-          <Menu size={21} />
+          <FinMateLogo variant="full" size={30} theme={isDark ? "dark" : "light"} />
         </button>
 
-        <div className="topbar-mobile-brand">
+        {/* Mobile Compact Brand + Title */}
+        <div className="topbar-mobile-brand-group">
           <FinMateLogo variant="icon" size={28} theme={isDark ? "dark" : "light"} />
-        </div>
-
-        <div className="topbar-title-group">
-          <div className="topbar-tagline-row">
-            <span className="topbar-brand-tag">FINMATE</span>
-            <span className="topbar-slash">/</span>
-            <span className="topbar-current-tag">{activePage === "Notifications" ? "Activity" : activePage}</span>
+          <div className="topbar-mobile-title-wrap">
+            <h1>{mobilePageTitle}</h1>
           </div>
-          <h1>{activePage === "Notifications" ? "Activity" : activePage}</h1>
-          <p>{getPageSubtitle(activePage)}</p>
         </div>
       </div>
 
+      {/* Desktop & Tablet Horizontal Top Navigation */}
+      <nav className="topbar-desktop-nav" aria-label="Primary Navigation">
+        {primaryNavItems.map((item) => {
+          const IconComp = item.icon;
+          const isActive = activePage === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`topbar-nav-link ${isActive ? "active" : ""}`}
+              onClick={() => handleNav(item.id)}
+              aria-current={isActive ? "page" : undefined}
+            >
+              <IconComp size={15} strokeWidth={isActive ? 2.3 : 1.9} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+
+        {!isGuest && (
+          <div className="topbar-more-wrapper" ref={moreRef}>
+            <button
+              type="button"
+              className={`topbar-nav-link ${moreOpen || isSecondaryActive ? "active" : ""}`}
+              onClick={() => setMoreOpen((o) => !o)}
+              aria-expanded={moreOpen}
+              aria-haspopup="true"
+            >
+              <MoreHorizontal size={15} />
+              <span>More</span>
+              <ChevronDown size={13} className={moreOpen ? "rotate" : ""} />
+            </button>
+
+            {moreOpen && (
+              <div className="topbar-more-dropdown" role="menu">
+                {secondaryNavItems.map((sec) => {
+                  const IconComp = sec.icon;
+                  const active = activePage === sec.id;
+                  return (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      className={`dropdown-menu-item ${active ? "active-item" : ""}`}
+                      onClick={() => handleNav(sec.id)}
+                      role="menuitem"
+                    >
+                      <div className="item-icon-box">
+                        <IconComp size={15} />
+                      </div>
+                      <div className="item-text-box">
+                        <strong>{sec.label}</strong>
+                        <span>{sec.sub}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </nav>
+
+      {/* Right Utility Actions */}
       <div className="topbar-actions">
+        {(!isGuest || inGroupDetail) && onQuickAdd && (
+          <button
+            type="button"
+            className="primary-button topbar-quick-add-btn desktop-only-action"
+            onClick={onQuickAdd}
+            aria-label="Add Expense"
+          >
+            <Plus size={15} strokeWidth={2.5} />
+            <span>Add Expense</span>
+          </button>
+        )}
+
         <button
           type="button"
           className="icon-button topbar-action-btn desktop-only-action"
@@ -156,20 +252,8 @@ export default function Topbar({
           onClick={onRefresh}
           aria-label="Refresh Data"
         >
-          <RefreshCw size={17} className={isRefreshing ? "spin-icon" : ""} />
+          <RefreshCw size={16} className={isRefreshing ? "spin-icon" : ""} />
         </button>
-
-        {!isGuest && (
-          <button
-            type="button"
-            className="icon-button topbar-action-btn desktop-only-action"
-            title="Search Transactions"
-            aria-label="Search Transactions"
-            onClick={() => handleNav("Transactions")}
-          >
-            <Search size={17} />
-          </button>
-        )}
 
         <button
           type="button"
@@ -178,7 +262,7 @@ export default function Topbar({
           aria-label={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
           onClick={toggleTheme}
         >
-          {isDark ? <Sun size={17} /> : <Moon size={17} />}
+          {isDark ? <Sun size={16} /> : <Moon size={16} />}
         </button>
 
         <button
@@ -188,7 +272,7 @@ export default function Topbar({
           aria-label="Activity & Notifications"
           onClick={() => handleNav("Notifications")}
         >
-          <Bell size={17} />
+          <Bell size={16} />
           <span className="notification-dot" />
         </button>
 
@@ -228,7 +312,7 @@ export default function Topbar({
                     <span className="dropdown-user-email">{displayEmail}</span>
                     <span className="dropdown-badge-verified">
                       <ShieldCheck size={12} />
-                      {isGuest ? "Guest Member" : "Verified Account"}
+                      {isGuest ? "Guest Member" : user?.auth_provider === "google" ? "Google Account" : "Verified Account"}
                     </span>
                   </div>
                 </div>
@@ -247,7 +331,7 @@ export default function Topbar({
                     </div>
                     <div className="item-text-box">
                       <strong>{isGuest ? "Guest Profile" : "My Profile"}</strong>
-                      <span>Account preferences & security</span>
+                      <span>Account preferences &amp; security</span>
                     </div>
                   </button>
 
@@ -262,7 +346,7 @@ export default function Topbar({
                     </div>
                     <div className="item-text-box">
                       <strong>{isGuest ? "My Groups" : "Group Expenses"}</strong>
-                      <span>Shared expenses & balances</span>
+                      <span>Shared expenses &amp; balances</span>
                     </div>
                   </button>
 
@@ -277,7 +361,7 @@ export default function Topbar({
                         <PieChart size={16} />
                       </div>
                       <div className="item-text-box">
-                        <strong>Budgets & Limits</strong>
+                        <strong>Budgets &amp; Limits</strong>
                         <span>Monthly spending controls</span>
                       </div>
                     </button>
@@ -294,7 +378,7 @@ export default function Topbar({
                     </div>
                     <div className="item-text-box">
                       <strong>Activity</strong>
-                      <span>Alerts & group updates</span>
+                      <span>Alerts &amp; group updates</span>
                     </div>
                   </button>
                 </div>

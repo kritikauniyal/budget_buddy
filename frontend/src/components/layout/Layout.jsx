@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
-import Sidebar from "./Sidebar";
+import React, { useState, useCallback, useEffect } from "react";
 import Topbar from "./Topbar";
 import BottomNav from "./BottomNav";
 import AddPersonalExpenseModal from "../expenses/AddPersonalExpenseModal";
@@ -15,52 +14,26 @@ export default function Layout({
   onLogout,
   onOpenAuth,
   selectedGroupId,
-  onSelectGroup,
   onTriggerGroupExpense,
   children
 }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showPersonalExpenseModal, setShowPersonalExpenseModal] = useState(false);
+  const [isDark, setIsDark] = useState(() => localStorage.getItem("budget_buddy_theme") === "dark");
 
-  // Unified navigation handler: always closes mobile sidebar & keeps bottom nav in sync
+  useEffect(() => {
+    const syncTheme = () => {
+      setIsDark(localStorage.getItem("budget_buddy_theme") === "dark");
+    };
+    window.addEventListener("finmate-theme-change", syncTheme);
+    return () => window.removeEventListener("finmate-theme-change", syncTheme);
+  }, []);
+
   const navigateTo = useCallback((page) => {
     setActivePage(page);
-    setSidebarOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [setActivePage]);
 
-  // Safety sync: whenever activePage changes from anywhere, ensure mobile drawer closes
-  useEffect(() => {
-    setSidebarOpen(false);
-  }, [activePage]);
-
-  // Escape key & background scroll lock while mobile sidebar drawer is open
-  useEffect(() => {
-    if (!sidebarOpen) {
-      document.body.style.overflow = "";
-      return;
-    }
-
-    const handleKeyDown = (e) => {
-      if (e.key === "Escape") {
-        setSidebarOpen(false);
-      }
-    };
-
-    if (window.innerWidth <= 991) {
-      document.body.style.overflow = "hidden";
-    }
-    document.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      document.body.style.overflow = "";
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [sidebarOpen]);
-
   const handleQuickAddClick = () => {
-    setSidebarOpen(false);
     if (activePage === "Groups" && selectedGroupId) {
       if (onTriggerGroupExpense) {
         onTriggerGroupExpense();
@@ -73,50 +46,30 @@ export default function Layout({
   };
 
   return (
-    <div className={`app-container ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
-      <Sidebar
-        activePage={activePage}
-        onNavigate={navigateTo}
-        sidebarOpen={sidebarOpen}
-        setSidebarOpen={setSidebarOpen}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
-        user={user}
-        onLogout={() => {
-          setSidebarOpen(false);
-          if (onLogout) onLogout();
-        }}
-        onOpenAuth={() => {
-          setSidebarOpen(false);
-          if (onOpenAuth) onOpenAuth();
-        }}
-        selectedGroupId={selectedGroupId}
-        onSelectGroup={onSelectGroup}
-      />
-
-      <main className="main-content">
+    <div className="app-container app-no-sidebar">
+      <main className="main-content full-width-main">
         <Topbar
           activePage={activePage}
           backend={backend}
           onRefresh={onRefresh}
           isRefreshing={isRefreshing}
-          onOpenSidebar={() => setSidebarOpen(true)}
           user={user}
           onOpenAuth={onOpenAuth}
           onLogout={onLogout}
           onNavigate={navigateTo}
+          onQuickAdd={handleQuickAddClick}
+          inGroupDetail={activePage === "Groups" && Boolean(selectedGroupId)}
         />
 
         <div className="page-content">
           {children}
 
           <footer className="bottom-note">
-            <FinMateLogo variant="full" size={24} theme="light" />
+            <FinMateLogo variant="full" size={24} theme={isDark ? "dark" : "light"} />
             <span>Smart Finance. Better Living.</span>
           </footer>
         </div>
 
-        {/* Synchronized Mobile Bottom Navigation Bar */}
         <BottomNav
           activePage={activePage}
           isGuest={Boolean(user?.is_guest)}
@@ -125,7 +78,6 @@ export default function Layout({
           onQuickAdd={handleQuickAddClick}
         />
 
-        {/* Dedicated Personal Add Expense Modal (for registered users) */}
         {!user?.is_guest && (
           <AddPersonalExpenseModal
             isOpen={showPersonalExpenseModal}

@@ -43,6 +43,14 @@ try:
             with engine.connect() as _conn:
                 _conn.execute(sa_text("ALTER TABLE group_invitations ADD COLUMN invited_user_id INT NULL"))
                 _conn.commit()
+    if "users" in _insp.get_table_names():
+        _user_cols = [c["name"] for c in _insp.get_columns("users")]
+        with engine.connect() as _conn:
+            if "google_sub" not in _user_cols:
+                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN google_sub VARCHAR(255) NULL"))
+            if "auth_provider" not in _user_cols:
+                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(50) NULL DEFAULT 'local'"))
+            _conn.commit()
 except Exception:
     pass
 

@@ -66,6 +66,15 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  const googleLogin = async (idToken, invitationToken = null) => {
+    const data = await api.googleLogin(idToken, invitationToken);
+    localStorage.setItem("budget_buddy_token", data.access_token);
+    setToken(data.access_token);
+    setUser(data.user);
+    setSessionExpired(false);
+    return data;
+  };
+
   const logout = async () => {
     try {
       await api.logout();
@@ -112,6 +121,7 @@ export function AuthProvider({ children }) {
         sessionExpired,
         login,
         register,
+        googleLogin,
         logout,
         setUser,
         setAuthSession,

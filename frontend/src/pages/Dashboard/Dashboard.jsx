@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import {
   Wallet,
   ArrowDownRight,
@@ -15,7 +15,9 @@ import {
   Receipt,
   Repeat,
   Target,
-  BarChart3
+  BarChart3,
+  Eye,
+  EyeOff
 } from "lucide-react";
 import {
   AreaChart,
@@ -52,6 +54,16 @@ export default function Dashboard({
 }) {
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [showIncomeModal, setShowIncomeModal] = useState(false);
+  const [hideBalances, setHideBalances] = useState(
+    () => localStorage.getItem("finmate_hide_balances") === "true"
+  );
+  const [selectedDayIso, setSelectedDayIso] = useState(null);
+
+  const togglePrivacy = () => {
+    const next = !hideBalances;
+    setHideBalances(next);
+    localStorage.setItem("finmate_hide_balances", String(next));
+  };
 
   const formatAmount = (val) =>
     val != null
@@ -60,6 +72,48 @@ export default function Dashboard({
           maximumFractionDigits: 2
         })}`
       : "₹0.00";
+
+  const displayMoney = (val, prefix = "") =>
+    hideBalances ? `${prefix}₹••••` : `${prefix}${formatAmount(val)}`;
+
+  // Real 7-day daily summary strip computed purely from DB transactions
+  const weekDays = useMemo(() => {
+    const days = [];
+    const today = new Date();
+    for (let i = 6; i >= 0; i -= 1) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const iso = d.toISOString().split("T")[0];
+      const dayTxs = (transactions || []).filter((t) => String(t.date || "").startsWith(iso));
+      const dayInc = dayTxs
+        .filter((t) => t.type === "income")
+        .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+      const dayExp = dayTxs
+        .filter((t) => t.type !== "income")
+        .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+      days.push({
+        iso,
+        short: d.toLocaleDateString("en-US", { weekday: "short" }),
+        num: d.getDate(),
+        isToday: i === 0,
+        count: dayTxs.length,
+        income: dayInc,
+        expense: dayExp
+      });
+    }
+    return days;
+  }, [transactions]);
+
+  const activeDaySummary = useMemo(
+    () => (selectedDayIso ? weekDays.find((d) => d.iso === selectedDayIso) : null),
+    [selectedDayIso, weekDays]
+  );
+
+  const visibleTransactions = useMemo(() => {
+    const list = transactions || [];
+    if (!selectedDayIso) return list.slice(0, 8);
+    return list.filter((t) => String(t.date || "").startsWith(selectedDayIso));
+  }, [transactions, selectedDayIso]);
 
   const totalInc = summary.total_income ?? 0;
   const totalExp = summary.total_expenses ?? 0;
@@ -103,6 +157,15 @@ export default function Dashboard({
             <div className="hero-balance-label">
               <Wallet size={15} className="hero-wallet-icon" />
               <span>Available Balance</span>
+              <button
+                type="button"
+                className="hero-privacy-toggle"
+                onClick={togglePrivacy}
+                aria-label={hideBalances ? "Show balances" : "Hide balances"}
+                title={hideBalances ? "Show balances" : "Hide balances"}
+              >
+                {hideBalances ? <Eye size={14} /> : <EyeOff size={14} />}
+              </button>
             </div>
             <span className={`hero-status-pill ${availBal >= 0 ? "healthy" : "deficit"}`}>
               {availBal >= 0 ? "Healthy" : "Low Funds"}
@@ -114,7 +177,7 @@ export default function Dashboard({
               className="hero-balance-number tabular-nums"
               style={{ color: availBal >= 0 ? "#ffffff" : "#fecaca" }}
             >
-              {formatAmount(availBal)}
+              {displayMoney(availBal)}
             </h1>
             <p className="hero-net-hint">Current net balance across personal accounts</p>
           </div>
@@ -126,7 +189,7 @@ export default function Dashboard({
               </div>
               <div className="cashflow-data">
                 <span className="cashflow-label">Income</span>
-                <strong className="cashflow-val tabular-nums">+{formatAmount(totalInc)}</strong>
+                <strong className="cashflow-val tabular-nums">{displayMoney(totalInc, "+")}</strong>
               </div>
             </div>
 
@@ -136,7 +199,7 @@ export default function Dashboard({
               </div>
               <div className="cashflow-data">
                 <span className="cashflow-label">Expenses</span>
-                <strong className="cashflow-val tabular-nums">-{formatAmount(totalExp)}</strong>
+                <strong className="cashflow-val tabular-nums">{displayMoney(totalExp, "-")}</strong>
               </div>
             </div>
           </div>
@@ -207,6 +270,50 @@ export default function Dashboard({
             </div>
           )}
         </div>
+
+        {/* Mobile 7-Day Daily Transactions Strip */}
+        <section className="daily-week-card">
+          <div className="daily-week-header">
+            <h4>Daily Activity</h4>
+            {selectedDayIso ? (
+              <button
+                type="button"
+                className="daily-week-reset"
+                onClick={() => setSelectedDayIso(null)}
+              >
+                Show All
+              </button>
+            ) : (
+              <span className="daily-week-sub">Last 7 days</span>
+            )}
+          </div>
+          <div className="daily-week-strip">
+            {weekDays.map((day) => {
+              const active = selectedDayIso === day.iso;
+              return (
+                <button
+                  key={day.iso}
+                  type="button"
+                  className={`daily-day-pill ${active ? "active" : ""} ${day.isToday ? "today" : ""}`}
+                  onClick={() => setSelectedDayIso(active ? null : day.iso)}
+                >
+                  <span className="daily-day-name">{day.short}</span>
+                  <span className="daily-day-num">{day.num}</span>
+                  <span className={`daily-day-dot ${day.count > 0 ? "has-data" : ""}`} />
+                </button>
+              );
+            })}
+          </div>
+          {activeDaySummary && (
+            <div className="daily-selected-bar tabular-nums">
+              <span>{activeDaySummary.iso}</span>
+              <div className="daily-selected-sums">
+                <span className="pos">+{formatAmount(activeDaySummary.income)}</span>
+                <span className="neg">-{formatAmount(activeDaySummary.expense)}</span>
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* Mobile Budget Glance Card */}
         <section className="budget-glance-card">
@@ -392,13 +499,24 @@ export default function Dashboard({
       <div className="desktop-stats-grid stats-grid kpi-5-grid" style={{ marginBottom: "24px" }}>
         <div className="stat-card">
           <div className="stat-top">
-            <span>Available Balance</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              Available Balance
+              <button
+                type="button"
+                className="inline-privacy-btn"
+                onClick={togglePrivacy}
+                aria-label={hideBalances ? "Show amounts" : "Hide amounts"}
+                title={hideBalances ? "Show amounts" : "Hide amounts"}
+              >
+                {hideBalances ? <Eye size={13} /> : <EyeOff size={13} />}
+              </button>
+            </span>
             <div className="stat-icon indigo">
               <Wallet size={18} />
             </div>
           </div>
           <h2 className="tabular-nums" style={{ color: availBal >= 0 ? "var(--text-main)" : "#DC2626" }}>
-            {formatAmount(availBal)}
+            {displayMoney(availBal)}
           </h2>
           <div className="stat-footer">
             <span className={availBal >= 0 ? "positive-change" : "negative-change"}>
@@ -415,7 +533,7 @@ export default function Dashboard({
               <ArrowDownRight size={18} />
             </div>
           </div>
-          <h2 className="tabular-nums">{formatAmount(totalInc)}</h2>
+          <h2 className="tabular-nums">{displayMoney(totalInc)}</h2>
           <div className="stat-footer">
             <span className="positive-change">Inflows</span>
             <span>Selected period</span>
@@ -429,7 +547,7 @@ export default function Dashboard({
               <ArrowUpRight size={18} />
             </div>
           </div>
-          <h2 className="tabular-nums">{formatAmount(totalExp)}</h2>
+          <h2 className="tabular-nums">{displayMoney(totalExp)}</h2>
           <div className="stat-footer">
             <span className="negative-change">Outflows</span>
             <span>Top: {highestCat}</span>
@@ -806,23 +924,27 @@ export default function Dashboard({
         </div>
 
         <div className="mobile-tx-feed">
-          {transactions.length === 0 ? (
+          {visibleTransactions.length === 0 ? (
             <div className="empty-tx-mobile">
               <div className="empty-tx-icon">
                 <Receipt size={24} />
               </div>
-              <h5>No transactions recorded</h5>
-              <p>Add your first personal expense or income to start tracking.</p>
+              <h5>{selectedDayIso ? `No transactions on ${selectedDayIso}` : "No transactions recorded"}</h5>
+              <p>
+                {selectedDayIso
+                  ? "Select another day or tap Show All to see your recent ledger."
+                  : "Add your first personal expense or income to start tracking."}
+              </p>
               <button
                 type="button"
                 className="empty-add-btn"
-                onClick={() => setShowExpenseModal(true)}
+                onClick={() => (selectedDayIso ? setSelectedDayIso(null) : setShowExpenseModal(true))}
               >
-                + Add Expense
+                {selectedDayIso ? "Show All Transactions" : "+ Add Expense"}
               </button>
             </div>
           ) : (
-            transactions.slice(0, 8).map((item) => (
+            visibleTransactions.map((item) => (
               <div
                 className="mobile-tx-card"
                 key={`mob-dash-${item.type}-${item.id}`}

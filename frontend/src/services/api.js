@@ -69,6 +69,20 @@ export const api = {
     });
   },
 
+  getGoogleConfig: async () => {
+    return await request("/api/auth/google/config");
+  },
+
+  googleLogin: async (idToken, invitationToken = null) => {
+    return await request("/api/auth/google", {
+      method: "POST",
+      body: JSON.stringify({
+        id_token: idToken,
+        ...(invitationToken ? { invitation_token: invitationToken } : {}),
+      }),
+    });
+  },
+
   getMe: async () => {
     return await request("/api/auth/me");
   },

@@ -28,10 +28,20 @@ class UserOut(UserBase):
     id: int
     is_active: bool
     is_guest: Optional[bool] = False
+    auth_provider: Optional[str] = "local"
+    profile_image: Optional[str] = None
     created_at: datetime
 
     class Config:
         from_attributes = True
+
+class GoogleAuthRequest(BaseModel):
+    id_token: str
+    invitation_token: Optional[str] = None
+
+class GoogleConfigOut(BaseModel):
+    enabled: bool
+    client_id: Optional[str] = None
 
 class TokenResponse(BaseModel):
     access_token: str

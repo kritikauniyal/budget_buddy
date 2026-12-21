@@ -21,6 +21,8 @@ class User(Base):
     email = Column(String(255), unique=True, index=True, nullable=False)
     phone = Column(String(50), unique=False, index=True, nullable=True)
     hashed_password = Column(String(255), nullable=True)
+    google_sub = Column(String(255), unique=True, index=True, nullable=True)
+    auth_provider = Column(String(50), default="local")
     profile_image = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True)
     is_guest = Column(Boolean, default=False)

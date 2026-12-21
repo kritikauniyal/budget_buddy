@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../services/api";
-import BudgetBuddyLogo from "../../components/common/BudgetBuddyLogo";
+import FinMateLogo from "../../components/common/FinMateLogo";
 
 export default function AuthPage({ initialMode = "login", sessionExpired = false }) {
   const { login, register, setGuestSession } = useAuth();
@@ -214,7 +214,7 @@ export default function AuthPage({ initialMode = "login", sessionExpired = false
       <div className="auth-card">
         <div className="auth-header" style={{ textAlign: "center", marginBottom: "22px" }}>
           <div style={{ display: "flex", justifyContent: "center", marginBottom: "10px" }}>
-            <BudgetBuddyLogo variant="stacked" size={56} theme="light" />
+            <FinMateLogo variant="stacked" size={58} theme="light" subtitle="Smart Finance. Better Living." />
           </div>
           <p className="auth-subtitle" style={{ marginTop: "6px" }}>
             {inviteDetails
@@ -629,7 +629,7 @@ export default function AuthPage({ initialMode = "login", sessionExpired = false
                 </p>
               ) : (
                 <p>
-                  New to Budget Buddy?{" "}
+                  New to FinMate?{" "}
                   <button
                     type="button"
                     className="auth-switch-btn"

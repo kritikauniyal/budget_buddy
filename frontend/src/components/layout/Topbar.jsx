@@ -14,7 +14,7 @@ import {
   Sun,
   Moon
 } from "lucide-react";
-import BudgetBuddyLogo from "../common/BudgetBuddyLogo";
+import FinMateLogo from "../common/FinMateLogo";
 
 export default function Topbar({
   activePage,
@@ -134,12 +134,12 @@ export default function Topbar({
         </button>
 
         <div className="topbar-mobile-brand">
-          <BudgetBuddyLogo variant="icon" size={28} theme={isDark ? "dark" : "light"} />
+          <FinMateLogo variant="icon" size={28} theme={isDark ? "dark" : "light"} />
         </div>
 
         <div className="topbar-title-group">
           <div className="topbar-tagline-row">
-            <span className="topbar-brand-tag">Budget Buddy</span>
+            <span className="topbar-brand-tag">FINMATE</span>
             <span className="topbar-slash">/</span>
             <span className="topbar-current-tag">{activePage === "Notifications" ? "Activity" : activePage}</span>
           </div>

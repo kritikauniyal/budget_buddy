@@ -48,7 +48,7 @@ export const api = {
         status: "error",
         api: "disconnected",
         database: "unknown",
-        app_name: "Budget Buddy",
+        app_name: "FinMate",
         environment: "offline"
       };
     }

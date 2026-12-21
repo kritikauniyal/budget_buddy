@@ -5,7 +5,7 @@ _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _ROOT_DIR = os.path.dirname(_BACKEND_DIR)
 
 class Settings(BaseSettings):
-    APP_NAME: str = "Budget Buddy"
+    APP_NAME: str = "FinMate"
     APP_ENV: str = os.getenv("APP_ENV", "production" if os.getenv("RENDER") else "development")
     HOST: str = os.getenv("HOST", "0.0.0.0" if (os.getenv("RENDER") or os.getenv("PORT")) else "127.0.0.1")
     PORT: int = int(os.getenv("PORT", 8000))

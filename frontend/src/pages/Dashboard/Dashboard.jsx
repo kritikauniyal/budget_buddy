@@ -575,29 +575,50 @@ export default function Dashboard({
             </div>
           </div>
 
-          <div className="donut-chart">
+          <div className="donut-chart" style={{ position: "relative" }}>
             {categoryData.length === 0 || categoryData.every((c) => c.value === 0) ? (
               <div className="chart-empty-state">
                 No category expenses recorded in this period.
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={categoryData}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={58}
-                    outerRadius={82}
-                    paddingAngle={3}
-                  >
-                    {categoryData.map((item) => (
-                      <Cell key={item.name} fill={item.color || "#4F46E5"} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(val) => formatAmount(val)} />
-                </PieChart>
-              </ResponsiveContainer>
+              <>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={categoryData}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={58}
+                      outerRadius={82}
+                      paddingAngle={3}
+                    >
+                      {categoryData.map((item) => (
+                        <Cell key={item.name} fill={item.color || "#4F46E5"} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(val) => formatAmount(val)} />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    pointerEvents: "none",
+                  }}
+                >
+                  <span style={{ fontSize: "10px", fontWeight: 600, color: "var(--text-muted, #64748B)", textTransform: "uppercase" }}>
+                    Total
+                  </span>
+                  <strong className="tabular-nums" style={{ fontSize: "13px", color: "var(--text-main, #0F172A)" }}>
+                    {formatAmount(totalExp)}
+                  </strong>
+                </div>
+              </>
             )}
           </div>
 

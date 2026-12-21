@@ -1,17 +1,17 @@
 import React from "react";
 import { Wallet, Users, ArrowRight } from "lucide-react";
-import BudgetBuddyLogo from "../common/BudgetBuddyLogo";
+import FinMateLogo from "../common/FinMateLogo";
 
 export default function OnboardingModal({ onSelectPersonal, onSelectGroup, onClose }) {
   return (
     <div className="modal-backdrop">
       <div className="modal-card" style={{ maxWidth: "650px", textAlign: "center", padding: "30px 24px" }}>
         <div style={{ display: "flex", justifyContent: "center", marginBottom: "14px" }}>
-          <BudgetBuddyLogo variant="icon" size={48} theme="light" />
+          <FinMateLogo variant="icon" size={50} theme="light" />
         </div>
 
         <h2 style={{ margin: "0 0 6px", fontSize: "1.45rem", fontWeight: 700 }}>
-          Welcome to Budget Buddy!
+          Welcome to FinMate!
         </h2>
         <p style={{ margin: "0 auto 24px", maxWidth: "480px", color: "#64748b", fontSize: "0.9rem" }}>
           How would you like to get started today? Choose your primary focus below (you can use both anytime).

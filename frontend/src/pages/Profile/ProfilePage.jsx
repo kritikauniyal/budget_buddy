@@ -24,7 +24,7 @@ import api from "../../services/api";
 const FAQ_ITEMS = [
   {
     q: "How does the Group Split calculation work?",
-    a: "Budget Buddy calculates exact balances using: Net Balance = Total Paid - Total Share + Settlements Sent - Settlements Received. A positive balance means others owe you; a negative balance means you owe the group."
+    a: "FinMate calculates exact balances using: Net Balance = Total Paid - Total Share + Settlements Sent - Settlements Received. A positive balance means others owe you; a negative balance means you owe the group."
   },
   {
     q: "What is Simplified Debt Settlement?",
@@ -301,7 +301,7 @@ export default function ProfilePage() {
           <div className="panel-heading">
             <div>
               <h3>App Preferences & Appearance</h3>
-              <p>Customize the look and feel of Budget Buddy</p>
+              <p>Customize the look and feel of FinMate</p>
             </div>
           </div>
 
@@ -475,7 +475,7 @@ export default function ProfilePage() {
             <div className="panel-heading">
               <div>
                 <h3>Frequently Asked Questions</h3>
-                <p>Learn how Budget Buddy makes expense tracking simple</p>
+                <p>Learn how FinMate makes expense tracking simple</p>
               </div>
             </div>
 
@@ -529,7 +529,7 @@ export default function ProfilePage() {
             <div className="panel-heading">
               <div>
                 <h3>Need Direct Assistance?</h3>
-                <p>Send a message directly to the Budget Buddy support team</p>
+                <p>Send a message directly to the FinMate support team</p>
               </div>
             </div>
 

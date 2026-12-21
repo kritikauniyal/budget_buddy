@@ -139,7 +139,7 @@ def export_csv(
     writer = csv.writer(output)
 
     # Header section
-    writer.writerow(["BUDGET BUDDY - FINANCIAL REPORT"])
+    writer.writerow(["FINMATE - FINANCIAL REPORT"])
     writer.writerow(["Period", data.summary.period])
     writer.writerow(["Date Range", f"{data.summary.start_date} to {data.summary.end_date}"])
     writer.writerow(["Total Income (INR)", data.summary.total_income])
@@ -161,7 +161,7 @@ def export_csv(
         writer.writerow([e["id"], e["date"], e["description"], e["category"], e["payment_method"], e["amount"]])
 
     output.seek(0)
-    filename = f"budget_buddy_report_{data.summary.start_date}_{data.summary.end_date}.csv"
+    filename = f"finmate_report_{data.summary.start_date}_{data.summary.end_date}.csv"
 
     return StreamingResponse(
         io.BytesIO(output.getvalue().encode("utf-8-sig")),
@@ -194,7 +194,7 @@ def export_pdf(
 
         # Title
         title_style = ParagraphStyle(name='TitleStyle', fontName='Helvetica-Bold', fontSize=20, leading=24, textColor=colors.HexColor("#191b35"))
-        elements.append(Paragraph("BUDGET BUDDY — FINANCIAL STATEMENT", title_style))
+        elements.append(Paragraph("FINMATE — FINANCIAL STATEMENT", title_style))
         elements.append(Paragraph(f"Period: {data.summary.period.replace('_', ' ').title()} ({data.summary.start_date} to {data.summary.end_date})", styles["Normal"]))
         elements.append(Spacer(1, 16))
 

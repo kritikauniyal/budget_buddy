@@ -1,7 +1,7 @@
 import React, { useEffect, useState, lazy, Suspense } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Layout from "./components/layout/Layout";
-import BudgetBuddyLogo from "./components/common/BudgetBuddyLogo";
+import FinMateLogo from "./components/common/FinMateLogo";
 import PageSkeleton from "./components/common/LoadingSkeleton";
 import api from "./services/api";
 import { confirmAction } from "./utils/swal";
@@ -157,7 +157,7 @@ function MainApp() {
   const handleLogout = async () => {
     const isConfirmed = await confirmAction({
       title: "Sign Out?",
-      text: "Are you sure you want to sign out of Budget Buddy?",
+      text: "Are you sure you want to sign out of FinMate?",
       confirmButtonText: "Yes, sign out",
       confirmButtonColor: "#172554",
       icon: "question"
@@ -187,7 +187,7 @@ function MainApp() {
       <div className="auth-page-container">
         <div style={{ textAlign: "center" }}>
           <div style={{ margin: "0 auto 12px", display: "inline-flex" }}>
-            <BudgetBuddyLogo variant="stacked" size={56} theme="dark" />
+            <FinMateLogo variant="stacked" size={56} theme="dark" subtitle="Smart Finance. Better Living." />
           </div>
           <p style={{ color: "#CBD5E1", margin: "6px 0 0", fontSize: "0.86rem" }}>
             Verifying your session...
@@ -240,7 +240,7 @@ function MainApp() {
               window.history.replaceState({}, document.title, "/");
             }}
           >
-            Go to Budget Buddy
+            Go to FinMate
           </button>
         </div>
       </div>
@@ -251,7 +251,7 @@ function MainApp() {
   if (!isAuthenticated && pendingInvite) {
     return (
       <div className="auth-page-container" style={{ background: "linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%)" }}>
-        <Suspense fallback={<BudgetBuddyLogo variant="stacked" size={48} theme="light" />}>
+        <Suspense fallback={<FinMateLogo variant="stacked" size={48} theme="light" />}>
           <InvitePreviewSheet
             invite={pendingInvite}
             onJoinSuccess={handleInviteJoinSuccess}
@@ -272,7 +272,7 @@ function MainApp() {
     return (
       <Suspense fallback={
         <div className="auth-page-container">
-          <BudgetBuddyLogo variant="stacked" size={56} theme="dark" />
+          <FinMateLogo variant="stacked" size={56} theme="dark" subtitle="Smart Finance. Better Living." />
         </div>
       }>
         <AuthPage

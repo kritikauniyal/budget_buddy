@@ -3,7 +3,7 @@ import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
 import BottomNav from "./BottomNav";
 import AddPersonalExpenseModal from "../expenses/AddPersonalExpenseModal";
-import BudgetBuddyLogo from "../common/BudgetBuddyLogo";
+import FinMateLogo from "../common/FinMateLogo";
 
 export default function Layout({
   activePage,
@@ -111,8 +111,8 @@ export default function Layout({
           {children}
 
           <footer className="bottom-note">
-            <BudgetBuddyLogo variant="full" size={22} theme="light" />
-            <span>Personal Finance & Shared Group Expense Management</span>
+            <FinMateLogo variant="full" size={24} theme="light" />
+            <span>Smart Finance. Better Living.</span>
           </footer>
         </div>
 

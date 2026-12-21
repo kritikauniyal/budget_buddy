@@ -1214,7 +1214,7 @@ export default function GroupDetailView({
                       ? "#B45309"
                       : "#64748B";
                   const cleanPhone = inv.invitee_phone ? inv.invitee_phone.replace(/[^0-9]/g, "") : "";
-                  const waText = `Hi ${inv.invitee_name || ""}! ${currentUser?.full_name || "Admin"} invited you to join "${group.name}" on Budget Buddy to share expenses and split balances.\n\nOpen invitation:\n${window.location.origin}/invite/${inv.token}`;
+                  const waText = `Hi ${inv.invitee_name || ""}! ${currentUser?.full_name || "Admin"} invited you to join "${group.name}" on FinMate to share expenses and split balances.\n\nOpen invitation:\n${window.location.origin}/invite/${inv.token}`;
                   const waHref = cleanPhone
                     ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(waText)}`
                     : `https://wa.me/?text=${encodeURIComponent(waText)}`;

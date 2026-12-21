@@ -1,6 +1,18 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Download, FileText, Calendar, TrendingUp, TrendingDown, PiggyBank, BarChart3 } from "lucide-react";
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
+import {
+  PieChart,
+  Pie,
+  Cell,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  Legend
+} from "recharts";
 import api from "../../services/api";
 import { CategoryIcon } from "../../utils/icons";
 
@@ -31,6 +43,24 @@ export default function ReportsPage() {
 
   const summary = reportData?.summary || {};
   const categories = reportData?.category_breakdown || [];
+
+  // Aggregate real incomes & expenses by date for vertical BarChart (inspired by mobile banking analytics)
+  const incomeVsExpenseBars = useMemo(() => {
+    const map = new Map();
+    for (const inc of reportData?.incomes || []) {
+      const key = inc.date || "Other";
+      const cur = map.get(key) || { label: key.slice(5), fullDate: key, income: 0, expense: 0 };
+      cur.income += Number(inc.amount || 0);
+      map.set(key, cur);
+    }
+    for (const exp of reportData?.expenses || []) {
+      const key = exp.date || "Other";
+      const cur = map.get(key) || { label: key.slice(5), fullDate: key, income: 0, expense: 0 };
+      cur.expense += Number(exp.amount || 0);
+      map.set(key, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => a.fullDate.localeCompare(b.fullDate));
+  }, [reportData]);
 
   return (
     <div className="module-page">
@@ -151,26 +181,68 @@ export default function ReportsPage() {
         </div>
 
         {categories.length > 0 && (
-          <div style={{ height: "220px", width: "100%", margin: "10px 0 20px" }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={categories.map((c, i) => ({ name: c.category, value: c.amount, color: CHART_COLORS[i % CHART_COLORS.length] }))}
-                  dataKey="value"
-                  nameKey="name"
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={55}
-                  outerRadius={80}
-                  paddingAngle={3}
-                >
-                  {categories.map((_, index) => (
-                    <Cell key={`rep-cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip formatter={(val) => `₹${Number(val).toLocaleString()}`} />
-              </PieChart>
-            </ResponsiveContainer>
+          <div className="charts-grid" style={{ margin: "10px 0 20px" }}>
+            <div style={{ height: "240px", width: "100%", position: "relative" }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={categories.map((c, i) => ({ name: c.category, value: c.amount, color: CHART_COLORS[i % CHART_COLORS.length] }))}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={58}
+                    outerRadius={84}
+                    paddingAngle={3}
+                  >
+                    {categories.map((_, index) => (
+                      <Cell key={`rep-cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(val) => `₹${Number(val).toLocaleString("en-IN")}`} />
+                </PieChart>
+              </ResponsiveContainer>
+              <div
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  pointerEvents: "none",
+                }}
+              >
+                <span style={{ fontSize: "10px", fontWeight: 600, color: "var(--text-muted, #64748B)", textTransform: "uppercase" }}>
+                  Expenses
+                </span>
+                <strong className="tabular-nums" style={{ fontSize: "13px", color: "var(--text-main, #0F172A)" }}>
+                  ₹{Number(summary.total_expenses || 0).toLocaleString("en-IN")}
+                </strong>
+              </div>
+            </div>
+
+            {incomeVsExpenseBars.length > 0 && (
+              <div style={{ height: "240px", width: "100%" }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={incomeVsExpenseBars}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                    <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "#64748B", fontSize: 11 }} />
+                    <YAxis
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: "#64748B", fontSize: 11 }}
+                      tickFormatter={(v) => `₹${v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v}`}
+                    />
+                    <Tooltip formatter={(val) => `₹${Number(val).toLocaleString("en-IN")}`} />
+                    <Legend wrapperStyle={{ fontSize: "12px" }} />
+                    <Bar dataKey="income" name="Income" fill="#0D9488" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="expense" name="Expenses" fill="#172554" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </div>
         )}
 

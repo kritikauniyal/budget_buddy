@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Mail, Lock, User, Eye, EyeOff, AlertCircle, X, CheckCircle2 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
-import BudgetBuddyLogo from "../../components/common/BudgetBuddyLogo";
+import FinMateLogo from "../../components/common/FinMateLogo";
 
 export default function AuthModal({ isOpen, onClose }) {
   const { login, register } = useAuth();
@@ -69,7 +69,7 @@ export default function AuthModal({ isOpen, onClose }) {
 
         <div className="auth-header" style={{ textAlign: "center", marginBottom: "18px" }}>
           <div style={{ display: "flex", justifyContent: "center", marginBottom: "10px" }}>
-            <BudgetBuddyLogo variant="stacked" size={48} theme="light" />
+            <FinMateLogo variant="stacked" size={48} theme="light" subtitle="Smart Finance. Better Living." />
           </div>
           <h2>{isRegister ? "Create Account" : "Sign In"}</h2>
           <p>

@@ -87,7 +87,7 @@ export default function InviteMembersModal({ group, currentUser, onClose, onMemb
     const link = formatShareUrl(token);
     const inviter = currentUser?.full_name || "A friend";
     const greeting = inviteeName ? `Hi ${inviteeName}! ` : "Hey! ";
-    const msg = `${greeting}${inviter} invited you to join "${group.name}" on Budget Buddy to view expenses and split balances.\n\nOpen invitation:\n${link}`;
+    const msg = `${greeting}${inviter} invited you to join "${group.name}" on FinMate to view expenses and split balances.\n\nOpen invitation:\n${link}`;
     return cleanPhone
       ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`
       : `https://wa.me/?text=${encodeURIComponent(msg)}`;

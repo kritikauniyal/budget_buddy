@@ -21,7 +21,7 @@ import {
   PanelLeftOpen
 } from "lucide-react";
 import api from "../../services/api";
-import BudgetBuddyLogo from "../common/BudgetBuddyLogo";
+import FinMateLogo from "../common/FinMateLogo";
 
 export default function Sidebar({
   activePage,
@@ -115,13 +115,13 @@ export default function Sidebar({
       >
         <div className="brand">
           {collapsed ? (
-            <BudgetBuddyLogo variant="icon" size={36} theme="dark" />
+            <FinMateLogo variant="icon" size={36} theme="dark" />
           ) : (
-            <BudgetBuddyLogo
+            <FinMateLogo
               variant="full"
               size={36}
               theme="dark"
-              subtitle={isGuest ? "Guest Workspace" : "FinTech Manager"}
+              subtitle={isGuest ? "Guest Access" : "Smart Finance. Better Living."}
             />
           )}
 

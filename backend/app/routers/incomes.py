@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.models import Income, IncomeCategory, User
 from app.dependencies.auth import get_current_user
-from app.routers.dashboard import ensure_initial_seed
+from app.services.activity_service import log_user_activity
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/incomes", tags=["Income Management"])
@@ -96,6 +96,15 @@ def create_income(
         transaction_date=tx_date
     )
     db.add(new_income)
+    db.flush()
+    log_user_activity(
+        db,
+        user.id,
+        "income_created",
+        f"Added income '{new_income.description}' (₹{float(new_income.amount):,.2f})",
+        entity_type="income",
+        entity_id=new_income.id,
+    )
     db.commit()
     db.refresh(new_income)
 
@@ -122,7 +131,17 @@ def delete_income(
     if not inc:
         raise HTTPException(status_code=404, detail="Income record not found")
 
+    desc = inc.description
+    amt = float(inc.amount)
     db.delete(inc)
+    log_user_activity(
+        db,
+        user.id,
+        "income_deleted",
+        f"Deleted income '{desc}' (₹{amt:,.2f})",
+        entity_type="income",
+        entity_id=income_id,
+    )
     db.commit()
     return {"message": "Income record deleted successfully"}
 
@@ -155,6 +174,14 @@ def update_income(
         except ValueError:
             pass
 
+    log_user_activity(
+        db,
+        user.id,
+        "income_updated",
+        f"Updated income '{inc.description}' (₹{float(inc.amount):,.2f})",
+        entity_type="income",
+        entity_id=inc.id,
+    )
     db.commit()
     db.refresh(inc)
 

@@ -43,6 +43,7 @@ import api from "../../services/api";
 import AddGroupExpenseModal from "./AddGroupExpenseModal";
 import InviteMembersModal from "./InviteMembersModal";
 import RecordSettlementModal from "./RecordSettlementModal";
+import ReceiptPreviewModal from "../../components/common/ReceiptPreviewModal";
 import { confirmDelete, showError, showSuccess } from "../../utils/swal";
 
 const TABS = [
@@ -1161,17 +1162,32 @@ export default function GroupDetailView({
                       border: "1px solid #e2e8f0",
                       display: "flex",
                       alignItems: "center",
-                      justifyContent: "space-between"
+                      justifyContent: "space-between",
+                      gap: "12px",
+                      flexWrap: "wrap"
                     }}
                   >
                     <div>
                       <strong>{s.payer_name}</strong> paid <strong>{s.receiver_name}</strong>
-                      <div style={{ fontSize: "0.78rem", color: "#64748b" }}>
-                        {s.settled_at} • via {s.payment_method} {s.notes ? `• "${s.notes}"` : ""}
+                      <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "2px" }}>
+                        {s.payment_date || s.settled_at} • via {s.payment_method}
+                        {s.status ? ` • ${s.status}` : ""}
+                        {s.notes ? ` • "${s.notes}"` : ""}
                       </div>
                     </div>
-                    <div style={{ fontWeight: 700, color: "#0d9488", fontSize: "1.05rem" }}>
-                      ₹{s.amount.toLocaleString()}
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      {s.receipt_url && (
+                        <button
+                          type="button"
+                          className="receipt-pill-btn"
+                          onClick={() => setViewingReceiptUrl(s.receipt_url)}
+                        >
+                          <FileText size={13} /> Proof
+                        </button>
+                      )}
+                      <div style={{ fontWeight: 700, color: "#0d9488", fontSize: "1.05rem" }}>
+                        ₹{s.amount.toLocaleString()}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1523,11 +1539,22 @@ export default function GroupDetailView({
                         <span style={{ color: "#4f46e5" }}>{s.payer_name}</span> paid <span style={{ color: "#10b981" }}>{s.receiver_name}</span>
                       </div>
                       <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "2px" }}>
-                        Method: {s.payment_method} • {s.settled_at} {s.notes ? `• "${s.notes}"` : ""}
+                        Method: {s.payment_method} • {s.payment_date || s.settled_at} {s.notes ? `• "${s.notes}"` : ""}
                       </div>
                     </div>
-                    <div style={{ textAlign: "right", fontWeight: 700, color: "#10b981", fontSize: "0.95rem" }}>
-                      ₹{s.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      {s.receipt_url && (
+                        <button
+                          type="button"
+                          className="receipt-pill-btn"
+                          onClick={() => setViewingReceiptUrl(s.receipt_url)}
+                        >
+                          <FileText size={13} /> Proof
+                        </button>
+                      )}
+                      <div style={{ textAlign: "right", fontWeight: 700, color: "#10b981", fontSize: "0.95rem" }}>
+                        ₹{s.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1778,48 +1805,10 @@ export default function GroupDetailView({
       )}
 
       {/* Payment Receipt Preview Modal */}
-      {viewingReceiptUrl && (
-        <div className="modal-backdrop" onClick={() => setViewingReceiptUrl(null)}>
-          <div className="modal-card receipt-view-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <FileText size={20} color="#4F46E5" />
-                <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 700 }}>Payment Receipt Proof</h3>
-              </div>
-              <button
-                type="button"
-                className="modal-close-button"
-                onClick={() => setViewingReceiptUrl(null)}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className="modal-body" style={{ textAlign: "center", padding: "16px" }}>
-              {viewingReceiptUrl.toLowerCase().endsWith(".pdf") ? (
-                <div style={{ padding: "30px 10px" }}>
-                  <FileText size={48} color="#ef4444" style={{ margin: "0 auto 12px" }} />
-                  <p style={{ fontWeight: 600, marginBottom: "16px" }}>PDF Receipt Document Attached</p>
-                  <a
-                    href={viewingReceiptUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="primary-button"
-                    style={{ textDecoration: "none", display: "inline-block" }}
-                  >
-                    Open PDF Document
-                  </a>
-                </div>
-              ) : (
-                <img
-                  src={viewingReceiptUrl}
-                  alt="Payment Receipt"
-                  style={{ maxWidth: "100%", maxHeight: "70vh", borderRadius: "10px", objectFit: "contain" }}
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <ReceiptPreviewModal
+        url={viewingReceiptUrl}
+        onClose={() => setViewingReceiptUrl(null)}
+      />
     </div>
   );
 }

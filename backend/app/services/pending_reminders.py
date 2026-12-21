@@ -15,6 +15,9 @@ from app.models.models import (
     User,
 )
 
+from app.services.activity_service import is_notification_enabled
+from app.services.recurring_scheduler import process_due_recurring_expenses
+
 logger = logging.getLogger("finmate.reminders")
 
 _scheduler_stop_event: Optional[threading.Event] = None
@@ -39,24 +42,24 @@ def _build_reminder_message(
     if stage == 1:
         return (
             f"Pending Expense Reminder: {expense.title}",
-            f"Your {method} expense is still pending. Please enter the exact amount to update your group balance.",
+            "You have a pending group expense. Please update the amount to complete the expense.",
             "pending_reminder",
         )
     if stage == 2:
         return (
             f"Second Reminder: {expense.title}",
-            "Reminder: You have an unconfirmed group expense. Please update the amount.",
+            "Your group expense is still waiting for amount confirmation. Please update it.",
             "pending_reminder",
         )
     if stage == 3:
         return (
             f"Overdue Expense: {expense.title}",
-            "Your expense is overdue for confirmation. Please update it to keep group balances accurate.",
+            "This expense is overdue and still needs confirmation. Please update the amount or cancel it.",
             "pending_overdue",
         )
     return (
         f"Overdue Pending Expense in {group_name}",
-        f"{reporter_name}'s {method} expense '{expense.title}' has been pending for over 72 hours. Confirmation is overdue.",
+        f"{reporter_name}'s {method} expense '{expense.title}' has been pending for over 72 hours and still needs confirmation.",
         "pending_overdue",
     )
 
@@ -210,20 +213,23 @@ def process_due_pending_reminders(
         )
         action_url = f"/groups/{exp.group_id}?tab=expenses&pending_expense={exp.id}"
 
-        note = Notification(
-            user_id=rem.recipient_user_id,
-            title=title[:150],
-            message=message[:255],
-            type=note_type,
-            action_url=action_url,
-            is_read=False,
-            created_at=current_time,
-        )
-        db.add(note)
-        db.flush()
+        note_id = None
+        if is_notification_enabled(db, rem.recipient_user_id, "pending_reminders"):
+            note = Notification(
+                user_id=rem.recipient_user_id,
+                title=title[:150],
+                message=message[:255],
+                type=note_type,
+                action_url=action_url,
+                is_read=False,
+                created_at=current_time,
+            )
+            db.add(note)
+            db.flush()
+            note_id = note.id
 
         db.query(GroupExpenseReminder).filter(GroupExpenseReminder.id == rem.id).update(
-            {"notification_id": note.id, "message": message[:255]},
+            {"notification_id": note_id, "message": message[:255]},
             synchronize_session=False,
         )
         db.commit()
@@ -238,8 +244,9 @@ def _scheduler_loop(stop_event: threading.Event):
         db = SessionLocal()
         try:
             res = process_due_pending_reminders(db)
-            if res["sent"] > 0 or res["cancelled"] > 0:
-                logger.info("Pending expense reminder cycle: %s", res)
+            rec_res = process_due_recurring_expenses(db)
+            if res["sent"] > 0 or res["cancelled"] > 0 or rec_res["executed"] > 0:
+                logger.info("Background worker cycle: reminders=%s recurring=%s", res, rec_res)
         except Exception as exc:
             logger.warning("Pending expense reminder cycle skipped: %s", exc)
             try:

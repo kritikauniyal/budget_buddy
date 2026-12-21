@@ -112,6 +112,8 @@ class MonthlyBudget(Base):
     month = Column(Integer, nullable=False)  # 1 - 12
     year = Column(Integer, nullable=False)
     total_budget = Column(Numeric(12, 2), nullable=False)
+    start_date = Column(Date, nullable=True)
+    end_date = Column(Date, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
@@ -297,6 +299,9 @@ class GroupSettlement(Base):
     receiver_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     amount = Column(Numeric(12, 2), nullable=False)
     payment_method = Column(String(50), default="UPI")  # UPI, Cash, Bank Transfer, Other
+    payment_date = Column(Date, nullable=True)
+    receipt_url = Column(String(255), nullable=True)
+    status = Column(String(20), default="recorded")  # recorded, verified
     notes = Column(String(255), nullable=True)
     settled_at = Column(DateTime, default=datetime.datetime.utcnow)
 
@@ -352,11 +357,142 @@ class RecurringExpense(Base):
     amount = Column(Numeric(12, 2), nullable=False)
     category_name = Column(String(100), default="Bills")
     frequency = Column(String(50), default="monthly")  # daily, weekly, monthly, yearly
+    scope = Column(String(20), default="personal")  # personal, group
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="SET NULL"), nullable=True, index=True)
+    payment_method = Column(String(50), default="UPI")
     start_date = Column(Date, default=datetime.date.today, nullable=False)
+    end_date = Column(Date, nullable=True)
     next_due_date = Column(Date, default=datetime.date.today, nullable=False)
+    status = Column(String(20), default="active")  # active, paused, cancelled
     is_active = Column(Boolean, default=True)
     notes = Column(String(255), nullable=True)
+    last_run_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     user = relationship("User")
+    group = relationship("Group")
+    executions = relationship("RecurringExpenseExecution", back_populates="recurring", cascade="all, delete-orphan")
+
+
+class RecurringExpenseExecution(Base):
+    __tablename__ = "recurring_expense_executions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    recurring_expense_id = Column(Integer, ForeignKey("recurring_expenses.id", ondelete="CASCADE"), nullable=False, index=True)
+    execution_date = Column(Date, nullable=False)
+    execution_key = Column(String(120), unique=True, nullable=False, index=True)
+    expense_id = Column(Integer, nullable=True)
+    group_expense_id = Column(Integer, nullable=True)
+    status = Column(String(20), default="executed")
+    notes = Column(String(255), nullable=True)
+    executed_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    recurring = relationship("RecurringExpense", back_populates="executions")
+
+
+class SavingsGoal(Base):
+    __tablename__ = "savings_goals"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(150), nullable=False)
+    target_amount = Column(Numeric(12, 2), nullable=False)
+    saved_amount = Column(Numeric(12, 2), nullable=False, default=0.00)
+    target_date = Column(Date, nullable=True)
+    description = Column(Text, nullable=True)
+    status = Column(String(20), default="active")  # active, completed
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+    user = relationship("User")
+    transactions = relationship("SavingsGoalTransaction", back_populates="goal", cascade="all, delete-orphan")
+
+
+class SavingsGoalTransaction(Base):
+    __tablename__ = "savings_goal_transactions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    goal_id = Column(Integer, ForeignKey("savings_goals.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    tx_type = Column(String(20), nullable=False)  # deposit, withdraw
+    amount = Column(Numeric(12, 2), nullable=False)
+    note = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    goal = relationship("SavingsGoal", back_populates="transactions")
+    user = relationship("User")
+
+
+class BudgetAlertHistory(Base):
+    __tablename__ = "budget_alert_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    monthly_budget_id = Column(Integer, ForeignKey("monthly_budgets.id", ondelete="CASCADE"), nullable=False)
+    category_id = Column(Integer, ForeignKey("expense_categories.id", ondelete="SET NULL"), nullable=True)
+    month = Column(Integer, nullable=False)
+    year = Column(Integer, nullable=False)
+    threshold = Column(Integer, nullable=False)  # 80, 100, 101 (overspending >100%)
+    alert_key = Column(String(120), unique=True, nullable=False, index=True)
+    notification_id = Column(Integer, ForeignKey("notifications.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class ExpenseAttachment(Base):
+    __tablename__ = "expense_attachments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    uploaded_by = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    entity_type = Column(String(30), nullable=True, index=True)  # expense, group_expense, settlement
+    entity_id = Column(Integer, nullable=True, index=True)
+    filename = Column(String(150), unique=True, nullable=False, index=True)
+    original_filename = Column(String(255), nullable=True)
+    content_type = Column(String(100), nullable=True)
+    file_size = Column(Integer, default=0)
+    receipt_url = Column(String(255), nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class NotificationPreference(Base):
+    __tablename__ = "notification_preferences"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    pending_reminders = Column(Boolean, default=True)
+    budget_alerts = Column(Boolean, default=True)
+    savings_alerts = Column(Boolean, default=True)
+    group_updates = Column(Boolean, default=True)
+    settlement_updates = Column(Boolean, default=True)
+    recurring_alerts = Column(Boolean, default=True)
+    unusual_spending_alerts = Column(Boolean, default=True)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    jti = Column(String(64), unique=True, nullable=False, index=True)
+    device_info = Column(String(255), nullable=True)
+    ip_address = Column(String(64), nullable=True)
+    is_revoked = Column(Boolean, default=False)
+    last_active_at = Column(DateTime, default=datetime.datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class UserActivityLog(Base):
+    __tablename__ = "user_activity_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    action = Column(String(80), nullable=False, index=True)
+    entity_type = Column(String(50), nullable=True)
+    entity_id = Column(Integer, nullable=True)
+    summary = Column(String(255), nullable=False)
+    metadata_json = Column(Text, nullable=True)
+    ip_address = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+
 

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import api from "../../services/api";
 import { CategoryIcon } from "../../utils/icons";
+import { confirmDuplicateExpense } from "../../utils/swal";
 
 const EXPENSE_CATEGORIES = [
   { name: "Food", color: "#4F46E5" },
@@ -273,6 +274,28 @@ export default function AddGroupExpenseModal({
     setError("");
 
     try {
+      // Check duplicate group expense before adding new confirmed expense
+      if (!isConfirmMode && !savingPending) {
+        const dupRes = await api.checkGroupDuplicate(groupId, {
+          title: title.trim(),
+          amount: numAmount,
+          category_name: categoryName,
+          expense_date: expenseDate,
+        }).catch(() => ({ has_duplicate: false, matches: [] }));
+
+        if (dupRes?.has_duplicate && dupRes.matches?.length > 0) {
+          setLoading(false);
+          const choice = await confirmDuplicateExpense(dupRes.matches);
+          if (choice === "cancel") return;
+          if (choice === "review") {
+            const m = dupRes.matches[0];
+            setError(`Similar expense exists in this group: "${m.title}" — ₹${m.amount} on ${m.date} (${m.category || m.category_name}). Edit details or save again to continue.`);
+            return;
+          }
+          setLoading(true);
+        }
+      }
+
       // 1. Upload receipt if attached
       let uploadedReceiptUrl = pendingExpense?.receipt_url || null;
       if (receiptFile) {
@@ -318,6 +341,7 @@ export default function AddGroupExpenseModal({
       if (onExpenseAdded) {
         onExpenseAdded();
       }
+      window.dispatchEvent(new Event("finmate-notifications-updated"));
       onClose();
     } catch (err) {
       setError(err.message || "Failed to record group expense.");
@@ -804,10 +828,11 @@ export default function AddGroupExpenseModal({
                 value={paymentMethod}
                 onChange={(e) => setPaymentMethod(e.target.value)}
               >
-                <option value="UPI">UPI / GPay / PhonePe</option>
                 <option value="Cash">Cash</option>
-                <option value="Card">Debit / Credit Card</option>
-                <option value="Net Banking">Net Banking</option>
+                <option value="UPI">UPI</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Debit Card">Debit Card</option>
+                <option value="Credit Card">Credit Card</option>
                 <option value="Other">Other</option>
               </select>
             </div>

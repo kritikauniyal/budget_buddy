@@ -16,10 +16,14 @@ import {
   ChevronUp,
   MessageSquare,
   SlidersHorizontal,
-  DollarSign
+  DollarSign,
+  Monitor,
+  Activity,
+  LogOut
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../services/api";
+import { confirmAction, showError, showSuccess } from "../../utils/swal";
 
 const FAQ_ITEMS = [
   {
@@ -78,6 +82,68 @@ export default function ProfilePage() {
   // Support message state
   const [supportMessage, setSupportMessage] = useState("");
   const [supportSubmitted, setSupportSubmitted] = useState(false);
+
+  // Active sessions & activity history state
+  const [sessions, setSessions] = useState([]);
+  const [activityLogs, setActivityLogs] = useState([]);
+  const [secLoading, setSecLoading] = useState(false);
+
+  const loadSecurityData = async () => {
+    if (user?.is_guest) return;
+    setSecLoading(true);
+    try {
+      const [sess, logs] = await Promise.all([
+        api.getSessions().catch(() => []),
+        api.getAccountActivity(1, 20).catch(() => []),
+      ]);
+      setSessions(sess || []);
+      setActivityLogs(logs || []);
+    } finally {
+      setSecLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "security") {
+      loadSecurityData();
+    }
+  }, [activeTab]);
+
+  const handleRevokeSession = async (sessionId) => {
+    const confirmed = await confirmAction({
+      title: "Revoke Device Session?",
+      text: "That browser/device will immediately lose access and need to sign in again.",
+      confirmButtonText: "Revoke Session",
+      confirmButtonColor: "#dc2626",
+      icon: "warning",
+    });
+    if (!confirmed) return;
+    try {
+      await api.revokeSession(sessionId);
+      showSuccess("Session revoked");
+      await loadSecurityData();
+    } catch (err) {
+      showError("Failed to revoke session", err.message);
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    const confirmed = await confirmAction({
+      title: "Log Out All Other Devices?",
+      text: "Every session except this current browser will be invalidated.",
+      confirmButtonText: "Log Out Others",
+      confirmButtonColor: "#dc2626",
+      icon: "warning",
+    });
+    if (!confirmed) return;
+    try {
+      const res = await api.revokeOtherSessions();
+      showSuccess(res.message || "Logged out other devices");
+      await loadSecurityData();
+    } catch (err) {
+      showError("Action failed", err.message);
+    }
+  };
 
   useEffect(() => {
     if (isDark) {
@@ -360,111 +426,208 @@ export default function ProfilePage() {
 
       {/* TAB 3: SECURITY */}
       {activeTab === "security" && (
-        <section className="panel" style={{ maxWidth: "600px" }}>
-          <div className="panel-heading">
-            <div>
-              <h3>Account Security</h3>
-              <p>
-                {user?.is_guest
-                  ? "Guest access session security and recovery"
-                  : "Keep your account safe with a strong password"}
-              </p>
-            </div>
-          </div>
-
-          {user?.is_guest ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-              <div
-                style={{
-                  padding: "16px",
-                  borderRadius: "12px",
-                  background: "#EEF2FF",
-                  border: "1px solid #C7D2FE",
-                  color: "#172554",
-                  fontSize: "0.9rem",
-                  lineHeight: 1.5
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "6px" }}>
-                  <ShieldCheck size={18} color="#4F46E5" />
-                  <span>Active HTTP-Only Guest Session</span>
-                </div>
-                <p style={{ margin: 0, color: "#475569", fontSize: "0.85rem" }}>
-                  You joined using a secure group invitation link. Your browser holds an encrypted session cookie restricted strictly to your invited groups. If your session expires, ask your group admin for a restore link or use your personal recovery code.
+        <div style={{ display: "flex", flexDirection: "column", gap: "20px", maxWidth: "740px" }}>
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <h3>Account Security</h3>
+                <p>
+                  {user?.is_guest
+                    ? "Guest access session security and recovery"
+                    : "Keep your account safe with a strong password"}
                 </p>
               </div>
             </div>
-          ) : (
+
+            {user?.is_guest ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                <div
+                  style={{
+                    padding: "16px",
+                    borderRadius: "12px",
+                    background: "#EEF2FF",
+                    border: "1px solid #C7D2FE",
+                    color: "#172554",
+                    fontSize: "0.9rem",
+                    lineHeight: 1.5
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "6px" }}>
+                    <ShieldCheck size={18} color="#4F46E5" />
+                    <span>Active HTTP-Only Guest Session</span>
+                  </div>
+                  <p style={{ margin: 0, color: "#475569", fontSize: "0.85rem" }}>
+                    You joined using a secure group invitation link. Your browser holds an encrypted session cookie restricted strictly to your invited groups. If your session expires, ask your group admin for a restore link or use your personal recovery code.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <>
+                {passMsg && (
+                  <div className="auth-alert success" style={{ marginBottom: "16px", background: "#f0fdf4", color: "#166534", padding: "10px 14px", borderRadius: "8px", border: "1px solid #bbf7d0", display: "flex", gap: "8px", alignItems: "center" }}>
+                    <CheckCircle2 size={16} />
+                    <span>{passMsg}</span>
+                  </div>
+                )}
+                {passErr && (
+                  <div className="auth-alert error" style={{ marginBottom: "16px" }}>
+                    <AlertCircle size={16} />
+                    <span>{passErr}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleChangePassword} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                  <div className="form-group">
+                    <label>Current Password</label>
+                    <div className="input-with-icon">
+                      <Lock size={18} className="input-icon" />
+                      <input
+                        type="password"
+                        required
+                        placeholder="••••••••"
+                        value={passwords.currentPassword}
+                        onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="responsive-grid-2">
+                    <div className="form-group">
+                      <label>New Password (min 6 characters)</label>
+                      <div className="input-with-icon">
+                        <Lock size={18} className="input-icon" />
+                        <input
+                          type="password"
+                          required
+                          placeholder="••••••••"
+                          value={passwords.newPassword}
+                          onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="form-group">
+                      <label>Confirm New Password</label>
+                      <div className="input-with-icon">
+                        <Lock size={18} className="input-icon" />
+                        <input
+                          type="password"
+                          required
+                          placeholder="••••••••"
+                          value={passwords.confirmPassword}
+                          onChange={(e) => setPasswords({ ...passwords, confirmPassword: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={savingPass}
+                    style={{ alignSelf: "flex-start", marginTop: "6px" }}
+                  >
+                    {savingPass ? "Updating Password..." : "Update Password"}
+                  </button>
+                </form>
+              </>
+            )}
+          </section>
+
+          {!user?.is_guest && (
             <>
+              {/* ACTIVE SESSIONS */}
+              <section className="panel">
+                <div className="panel-heading" style={{ flexWrap: "wrap", gap: "10px" }}>
+                  <div>
+                    <h3>Active Login Sessions ({sessions.length})</h3>
+                    <p>Devices currently signed in with valid JWT sessions</p>
+                  </div>
+                  {sessions.length > 1 && (
+                    <button
+                      type="button"
+                      className="danger-outline-btn"
+                      onClick={handleRevokeOtherSessions}
+                    >
+                      <LogOut size={14} /> Log Out Other Devices
+                    </button>
+                  )}
+                </div>
 
-          {passMsg && (
-            <div className="auth-alert success" style={{ marginBottom: "16px", background: "#f0fdf4", color: "#166534", padding: "10px 14px", borderRadius: "8px", border: "1px solid #bbf7d0", display: "flex", gap: "8px", alignItems: "center" }}>
-              <CheckCircle2 size={16} />
-              <span>{passMsg}</span>
-            </div>
-          )}
-          {passErr && (
-            <div className="auth-alert error" style={{ marginBottom: "16px" }}>
-              <AlertCircle size={16} />
-              <span>{passErr}</span>
-            </div>
-          )}
+                {secLoading && sessions.length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", fontSize: "0.88rem" }}>Loading active sessions...</p>
+                ) : sessions.length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", fontSize: "0.88rem", margin: 0 }}>
+                    No tracked active sessions found.
+                  </p>
+                ) : (
+                  <div className="security-sessions-list">
+                    {sessions.map((s) => (
+                      <div key={s.id} className="security-session-row">
+                        <div className="security-session-left">
+                          <div className="dash-icon-box indigo">
+                            <Monitor size={16} />
+                          </div>
+                          <div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                              <strong>{s.device_info}</strong>
+                              {s.is_current && <span className="status-pill pill-normal">Current Device</span>}
+                            </div>
+                            <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                              IP: {s.ip_address} • Last active: {s.last_active_at}
+                            </span>
+                          </div>
+                        </div>
 
-          <form onSubmit={handleChangePassword} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-            <div className="form-group">
-              <label>Current Password</label>
-              <div className="input-with-icon">
-                <Lock size={18} className="input-icon" />
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  value={passwords.currentPassword}
-                  onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })}
-                />
-              </div>
-            </div>
+                        {!s.is_current && (
+                          <button
+                            type="button"
+                            className="rec-action-btn danger"
+                            onClick={() => handleRevokeSession(s.id)}
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
 
-            <div className="form-group">
-              <label>New Password (min 6 characters)</label>
-              <div className="input-with-icon">
-                <Lock size={18} className="input-icon" />
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  value={passwords.newPassword}
-                  onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })}
-                />
-              </div>
-            </div>
+              {/* ACTIVITY HISTORY */}
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h3>Account &amp; Security Activity</h3>
+                    <p>Audit log of logins, financial changes, and session events</p>
+                  </div>
+                </div>
 
-            <div className="form-group">
-              <label>Confirm New Password</label>
-              <div className="input-with-icon">
-                <Lock size={18} className="input-icon" />
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  value={passwords.confirmPassword}
-                  onChange={(e) => setPasswords({ ...passwords, confirmPassword: e.target.value })}
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="primary-button"
-              disabled={savingPass}
-              style={{ alignSelf: "flex-start", marginTop: "8px" }}
-            >
-              {savingPass ? "Updating Password..." : "Update Password"}
-            </button>
-          </form>
+                {activityLogs.length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", fontSize: "0.88rem", margin: 0 }}>
+                    No recent activity logs recorded yet.
+                  </p>
+                ) : (
+                  <div className="security-activity-list">
+                    {activityLogs.map((log) => (
+                      <div key={log.id} className="security-activity-row">
+                        <div className="security-activity-icon">
+                          <Activity size={14} color="#4F46E5" />
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <strong style={{ fontSize: "0.88rem" }}>{log.summary}</strong>
+                          <div style={{ fontSize: "0.76rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                            {log.action} • {log.created_at} {log.ip_address ? `• IP ${log.ip_address}` : ""}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </>
           )}
-        </section>
+        </div>
       )}
 
       {/* TAB 4: HELP & SUPPORT */}

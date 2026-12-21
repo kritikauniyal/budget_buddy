@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import api from "../../services/api";
 import { CategoryIcon } from "../../utils/icons";
+import { confirmDuplicateExpense } from "../../utils/swal";
 
 const CATEGORIES = [
   { name: "Food" },
@@ -96,6 +97,26 @@ export default function AddPersonalExpenseModal({
     setError("");
 
     try {
+      // Check for duplicate expense before saving
+      const dupRes = await api.checkPersonalDuplicate({
+        amount: numAmount,
+        category_name: category,
+        description: description.trim() || name.trim(),
+        transaction_date: date,
+      }).catch(() => ({ has_duplicate: false, matches: [] }));
+
+      if (dupRes?.has_duplicate && dupRes.matches?.length > 0) {
+        setLoading(false);
+        const choice = await confirmDuplicateExpense(dupRes.matches);
+        if (choice === "cancel") return;
+        if (choice === "review") {
+          const m = dupRes.matches[0];
+          setError(`Existing record found: "${m.title}" — ₹${m.amount} on ${m.date} (${m.category || m.category_name}, ${m.payment_method}). Modify your entry or click Save again to continue.`);
+          return;
+        }
+        setLoading(true);
+      }
+
       let uploadedReceiptUrl = null;
       if (receiptFile) {
         const uploadRes = await api.uploadReceipt(receiptFile);
@@ -229,10 +250,11 @@ export default function AddPersonalExpenseModal({
                 value={paymentMethod}
                 onChange={(e) => setPaymentMethod(e.target.value)}
               >
-                <option value="UPI">UPI / GPay / PhonePe</option>
                 <option value="Cash">Cash</option>
-                <option value="Card">Debit / Credit Card</option>
-                <option value="Net Banking">Net Banking</option>
+                <option value="UPI">UPI</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Debit Card">Debit Card</option>
+                <option value="Credit Card">Credit Card</option>
                 <option value="Other">Other</option>
               </select>
             </div>

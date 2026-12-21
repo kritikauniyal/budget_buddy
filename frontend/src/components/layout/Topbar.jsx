@@ -20,9 +20,11 @@ import {
   ArrowLeftRight,
   Tags,
   Repeat,
-  MoreHorizontal
+  MoreHorizontal,
+  PiggyBank
 } from "lucide-react";
 import FinMateLogo from "../common/FinMateLogo";
+import api from "../../services/api";
 
 export default function Topbar({
   activePage,
@@ -39,11 +41,33 @@ export default function Topbar({
 }) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [isDark, setIsDark] = useState(() => localStorage.getItem("budget_buddy_theme") === "dark");
   const dropdownRef = useRef(null);
   const moreRef = useRef(null);
 
   const isGuest = Boolean(user?.is_guest);
+
+  useEffect(() => {
+    if (!user) {
+      setUnreadCount(0);
+      return;
+    }
+    let mounted = true;
+    const fetchUnread = () => {
+      api.getUnreadNotificationCount()
+        .then((res) => {
+          if (mounted) setUnreadCount(Number(res?.unread_count || 0));
+        })
+        .catch(() => {});
+    };
+    fetchUnread();
+    window.addEventListener("finmate-notifications-updated", fetchUnread);
+    return () => {
+      mounted = false;
+      window.removeEventListener("finmate-notifications-updated", fetchUnread);
+    };
+  }, [user, activePage, pendingCount]);
 
   useEffect(() => {
     if (isDark) {
@@ -124,6 +148,7 @@ export default function Topbar({
       ];
 
   const secondaryNavItems = [
+    { id: "Savings", label: "Savings Goals", sub: "Targets, deposits & progress", icon: PiggyBank },
     { id: "Income", label: "Income", sub: "Track cash inflows", icon: TrendingUp },
     { id: "Transactions", label: "Transactions", sub: "Complete searchable ledger", icon: ArrowLeftRight },
     { id: "Recurring", label: "Recurring Bills", sub: "Monthly bills & subscriptions", icon: Repeat },
@@ -272,12 +297,16 @@ export default function Topbar({
         <button
           type="button"
           className="icon-button topbar-action-btn notification"
-          title="Activity & Notifications"
+          title={unreadCount > 0 ? `${unreadCount} unread notifications` : "Activity & Notifications"}
           aria-label="Activity & Notifications"
           onClick={() => handleNav("Notifications")}
         >
           <Bell size={16} />
-          <span className="notification-dot" />
+          {unreadCount > 0 && (
+            <span className="topbar-unread-badge">
+              {unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          )}
         </button>
 
         {user ? (

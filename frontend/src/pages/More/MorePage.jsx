@@ -14,7 +14,8 @@ import {
   ChevronRight,
   Moon,
   Sun,
-  Users
+  Users,
+  PiggyBank
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { confirmAction } from "../../utils/swal";
@@ -64,6 +65,7 @@ export default function MorePage({ onNavigate, onLogout }) {
       ]
     : [
         { id: "Group Inbox", label: "Group Inbox", sub: "Shared expenses across all groups", icon: Inbox, color: "#4f46e5" },
+        { id: "Savings", label: "Savings Goals", sub: "Targets, deposits & progress", icon: PiggyBank, color: "#0d9488" },
         { id: "Income", label: "Income", sub: "Salary, freelance & cash inflows", icon: TrendingUp, color: "#16a34a" },
         { id: "Transactions", label: "Transactions", sub: "Full searchable money ledger", icon: ArrowLeftRight, color: "#0284c7" },
         { id: "Budgets", label: "Budgets & Limits", sub: "Monthly targets & alerts", icon: Target, color: "#d97706" },

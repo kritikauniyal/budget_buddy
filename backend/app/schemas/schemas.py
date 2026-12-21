@@ -272,6 +272,8 @@ class GroupSettlementCreate(BaseModel):
     receiver_id: int
     amount: Decimal
     payment_method: Optional[str] = "UPI"
+    payment_date: Optional[str] = None
+    receipt_url: Optional[str] = None
     notes: Optional[str] = None
 
 class GroupSettlementOut(BaseModel):
@@ -283,6 +285,9 @@ class GroupSettlementOut(BaseModel):
     receiver_name: str
     amount: float
     payment_method: str
+    payment_date: Optional[str] = None
+    receipt_url: Optional[str] = None
+    status: str = "recorded"
     notes: Optional[str] = None
     settled_at: str
 

@@ -45,6 +45,9 @@ from app.services.pending_reminders import (
     schedule_pending_expense_reminders,
     cancel_pending_expense_reminders,
 )
+from app.services.duplicate_detector import find_duplicate_group_expenses
+from app.services.activity_service import create_notification_if_enabled, log_user_activity
+from app.routers.uploads import link_attachment_record
 
 router = APIRouter(prefix="/api/groups", tags=["Group Expense Sharing"])
 
@@ -1004,9 +1007,15 @@ def add_group_expense(
             )
             db.add(new_expense)
             db.flush()
+            link_attachment_record(db, expense_in.receipt_url, "group_expense", new_expense.id)
 
             # Schedule 24h, 48h, and 72h (reporter + admin) automatic reminders in MySQL
             schedule_pending_expense_reminders(db, new_expense, base_time=now_utc)
+            log_user_activity(
+                db, current_user.id, "pending_expense_created",
+                f"Reported pending group expense '{new_expense.title}' ({new_expense.payment_method})",
+                entity_type="group_expense", entity_id=new_expense.id,
+            )
             db.commit()
             db.refresh(new_expense)
             split_objects = []
@@ -1030,6 +1039,7 @@ def add_group_expense(
             )
             db.add(new_expense)
             db.flush()
+            link_attachment_record(db, expense_in.receipt_url, "group_expense", new_expense.id)
 
             split_objects = _build_splits_for_expense(
                 db=db,
@@ -1040,6 +1050,11 @@ def add_group_expense(
                 req_split_type=req_split_type,
                 participant_ids_in=expense_in.participant_ids,
                 splits_in=expense_in.splits,
+            )
+            log_user_activity(
+                db, current_user.id, "group_expense_created",
+                f"Added group expense '{new_expense.title}' (₹{float(total_amount):,.2f})",
+                entity_type="group_expense", entity_id=new_expense.id,
             )
             db.commit()
     except HTTPException:
@@ -1199,6 +1214,13 @@ def confirm_pending_group_expense(
 
         # Immediately stop all scheduled pending reminders
         cancel_pending_expense_reminders(db, expense.id, now=now_utc)
+        if confirm_in.receipt_url:
+            link_attachment_record(db, confirm_in.receipt_url, "group_expense", expense.id)
+        log_user_activity(
+            db, current_user.id, "pending_expense_confirmed",
+            f"Confirmed pending expense '{expense.title}' (₹{float(total_amount):,.2f})",
+            entity_type="group_expense", entity_id=expense.id,
+        )
         db.commit()
         db.refresh(expense)
     except HTTPException:
@@ -1273,9 +1295,51 @@ def cancel_pending_group_expense(
     expense.cancelled_by = current_user.id
     expense.cancelled_at = now_utc
     cancel_pending_expense_reminders(db, expense.id, now=now_utc)
+    log_user_activity(
+        db, current_user.id, "pending_expense_cancelled",
+        f"Cancelled pending expense '{expense.title}'",
+        entity_type="group_expense", entity_id=expense.id,
+    )
     db.commit()
 
     return {"message": f"Pending expense '{expense.title}' cancelled", "status": "cancelled"}
+
+
+from pydantic import BaseModel as _PydBaseModel
+
+
+class _GroupDuplicateCheck(_PydBaseModel):
+    title: str
+    amount: Optional[Decimal] = None
+    category_name: Optional[str] = None
+    expense_date: Optional[str] = None
+    exclude_id: Optional[int] = None
+
+
+@router.post("/{group_id}/expenses/check-duplicate")
+def check_group_expense_duplicate(
+    group_id: int,
+    body: _GroupDuplicateCheck,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    get_user_group_membership(db, group_id, current_user.id)
+    exp_date = datetime.date.today()
+    if body.expense_date:
+        try:
+            exp_date = datetime.datetime.strptime(body.expense_date, "%Y-%m-%d").date()
+        except Exception:
+            pass
+    matches = find_duplicate_group_expenses(
+        db=db,
+        group_id=group_id,
+        amount=body.amount,
+        exp_date=exp_date,
+        title=body.title,
+        category_name=body.category_name,
+        exclude_id=body.exclude_id,
+    )
+    return {"has_duplicate": len(matches) > 0, "matches": matches}
 
 
 @router.get("/{group_id}/expenses/{expense_id}/reminders", response_model=List[PendingExpenseReminderOut])
@@ -1387,15 +1451,46 @@ def record_settlement(
         if not m:
             raise HTTPException(status_code=400, detail=f"User ID {uid} is not an active group member")
 
+    pay_date = datetime.date.today()
+    if settlement_in.payment_date:
+        try:
+            pay_date = datetime.datetime.strptime(settlement_in.payment_date, "%Y-%m-%d").date()
+        except ValueError:
+            pass
+
+    cutoff = datetime.datetime.utcnow() - datetime.timedelta(seconds=60)
+    dup = db.query(GroupSettlement).filter(
+        GroupSettlement.group_id == group_id,
+        GroupSettlement.payer_id == settlement_in.payer_id,
+        GroupSettlement.receiver_id == settlement_in.receiver_id,
+        GroupSettlement.amount == amt,
+        GroupSettlement.settled_at >= cutoff,
+    ).first()
+    if dup:
+        raise HTTPException(
+            status_code=409,
+            detail="An identical settlement was just recorded. Duplicate settlement prevented."
+        )
+
     settlement = GroupSettlement(
         group_id=group_id,
         payer_id=settlement_in.payer_id,
         receiver_id=settlement_in.receiver_id,
         amount=amt,
         payment_method=settlement_in.payment_method or "UPI",
+        payment_date=pay_date,
+        receipt_url=settlement_in.receipt_url,
+        status="recorded",
         notes=settlement_in.notes
     )
     db.add(settlement)
+    db.flush()
+    link_attachment_record(db, settlement_in.receipt_url, "settlement", settlement.id)
+    log_user_activity(
+        db, current_user.id, "settlement_recorded",
+        f"Recorded ₹{float(amt):,.2f} settlement in group #{group_id}",
+        entity_type="settlement", entity_id=settlement.id,
+    )
     db.commit()
     db.refresh(settlement)
 
@@ -1403,14 +1498,15 @@ def record_settlement(
     receiver = db.query(User).filter(User.id == settlement_in.receiver_id).first()
     grp = db.query(Group).filter(Group.id == group_id).first()
 
-    # Notify receiver
-    db.add(Notification(
+    create_notification_if_enabled(
+        db=db,
         user_id=settlement_in.receiver_id,
         title=f"Payment Received in {grp.name if grp else 'Group'}",
-        message=f"{payer.full_name} recorded a settlement payment of ₹{float(amt)} to you via {settlement.payment_method}.",
-        type="settlement",
-        action_url=f"/groups/{group_id}"
-    ))
+        message=f"{payer.full_name if payer else 'Member'} recorded a settlement payment of ₹{float(amt):,.2f} to you via {settlement.payment_method}.",
+        notif_type="settlement",
+        action_url=f"/groups/{group_id}",
+        pref_field="settlement_updates",
+    )
     db.commit()
 
     return GroupSettlementOut(
@@ -1422,6 +1518,9 @@ def record_settlement(
         receiver_name=receiver.full_name if receiver else "Member",
         amount=float(settlement.amount),
         payment_method=settlement.payment_method,
+        payment_date=settlement.payment_date.strftime("%b %d, %Y") if settlement.payment_date else settlement.settled_at.strftime("%b %d, %Y"),
+        receipt_url=settlement.receipt_url,
+        status=settlement.status or "recorded",
         notes=settlement.notes,
         settled_at=settlement.settled_at.strftime("%b %d, %Y - %I:%M %p")
     )
@@ -1459,6 +1558,9 @@ def get_group_settlements(
                 receiver_name=r.full_name if r else "Member",
                 amount=float(s.amount),
                 payment_method=s.payment_method,
+                payment_date=s.payment_date.strftime("%b %d, %Y") if s.payment_date else (s.settled_at.strftime("%b %d, %Y") if s.settled_at else None),
+                receipt_url=s.receipt_url,
+                status=s.status or "recorded",
                 notes=s.notes,
                 settled_at=s.settled_at.strftime("%b %d, %Y - %I:%M %p")
             )

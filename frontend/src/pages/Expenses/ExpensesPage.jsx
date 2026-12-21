@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from "react";
-import { Plus, Search, Trash2, Edit2, Receipt, X } from "lucide-react";
+import { Plus, Search, Trash2, Edit2, Receipt, FileText, X } from "lucide-react";
 import api from "../../services/api";
-import { confirmDelete, showError, showSuccess } from "../../utils/swal";
+import { confirmDelete, confirmDuplicateExpense, showError, showSuccess } from "../../utils/swal";
 import { CategoryIcon } from "../../utils/icons";
+import ReceiptPreviewModal from "../../components/common/ReceiptPreviewModal";
 
 export default function ExpensesPage() {
   const [expenses, setExpenses] = useState([]);
@@ -13,6 +14,7 @@ export default function ExpensesPage() {
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [viewingReceiptUrl, setViewingReceiptUrl] = useState(null);
 
   const [formData, setFormData] = useState({
     name: "",
@@ -63,7 +65,7 @@ export default function ExpensesPage() {
       amount: item.amount,
       category: item.category_name,
       payment_method: item.payment_method || "Cash",
-      date: new Date().toISOString().split("T")[0],
+      date: item.transaction_date_iso || new Date().toISOString().split("T")[0],
       description: item.description || "",
     });
     setShowModal(true);
@@ -84,6 +86,25 @@ export default function ExpensesPage() {
           transaction_date: formData.date,
         });
       } else {
+        const dupRes = await api.checkPersonalDuplicate({
+          amount: parseFloat(formData.amount),
+          category_name: formData.category,
+          description: formData.name,
+          transaction_date: formData.date,
+        }).catch(() => ({ has_duplicate: false, matches: [] }));
+
+        if (dupRes?.has_duplicate && dupRes.matches?.length > 0) {
+          setSubmitting(false);
+          const choice = await confirmDuplicateExpense(dupRes.matches);
+          if (choice === "cancel") return;
+          if (choice === "review") {
+            setShowModal(false);
+            setSearch(dupRes.matches[0].title || "");
+            return;
+          }
+          setSubmitting(true);
+        }
+
         await api.addExpense({
           name: formData.name,
           amount: parseFloat(formData.amount),
@@ -96,6 +117,7 @@ export default function ExpensesPage() {
       setShowModal(false);
       setEditingItem(null);
       await loadExpenses();
+      window.dispatchEvent(new Event("finmate-notifications-updated"));
       showSuccess("Expense saved successfully!");
     } catch (err) {
       showError("Error saving expense", err.message);
@@ -192,9 +214,10 @@ export default function ExpensesPage() {
               <option value="">All Payments</option>
               <option value="Cash">Cash</option>
               <option value="UPI">UPI</option>
+              <option value="Bank Transfer">Bank Transfer</option>
               <option value="Debit Card">Debit Card</option>
               <option value="Credit Card">Credit Card</option>
-              <option value="Net Banking">Net Banking</option>
+              <option value="Other">Other</option>
             </select>
           </div>
         </div>
@@ -237,6 +260,17 @@ export default function ExpensesPage() {
                     -₹{exp.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                   </span>
                   <div style={{ display: "flex", gap: "6px", marginTop: "4px" }}>
+                    {exp.receipt_url && (
+                      <button
+                        type="button"
+                        className="icon-button"
+                        style={{ width: "28px", height: "28px", color: "#4F46E5" }}
+                        onClick={() => setViewingReceiptUrl(exp.receipt_url)}
+                        title="View Receipt"
+                      >
+                        <FileText size={13} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="icon-button"
@@ -310,6 +344,17 @@ export default function ExpensesPage() {
                       </td>
                       <td>
                         <div style={{ display: "flex", gap: "6px" }}>
+                          {exp.receipt_url && (
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              style={{ padding: "6px 8px", color: "#4F46E5" }}
+                              onClick={() => setViewingReceiptUrl(exp.receipt_url)}
+                              title="View Receipt"
+                            >
+                              <FileText size={14} />
+                            </button>
+                          )}
                           <button
                             className="secondary-button"
                             style={{ padding: "6px 8px" }}
@@ -394,9 +439,9 @@ export default function ExpensesPage() {
               >
                 <option value="Cash">Cash</option>
                 <option value="UPI">UPI</option>
+                <option value="Bank Transfer">Bank Transfer</option>
                 <option value="Debit Card">Debit Card</option>
                 <option value="Credit Card">Credit Card</option>
-                <option value="Net Banking">Net Banking</option>
                 <option value="Other">Other</option>
               </select>
 
@@ -415,6 +460,11 @@ export default function ExpensesPage() {
           </div>
         </div>
       )}
+
+      <ReceiptPreviewModal
+        url={viewingReceiptUrl}
+        onClose={() => setViewingReceiptUrl(null)}
+      />
     </div>
   );
 }

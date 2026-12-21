@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     PENDING_REMINDER_2_HOURS: float = float(os.getenv("PENDING_REMINDER_2_HOURS", "48"))
     PENDING_REMINDER_3_HOURS: float = float(os.getenv("PENDING_REMINDER_3_HOURS", "72"))
     PENDING_REMINDER_POLL_SECONDS: int = int(os.getenv("PENDING_REMINDER_POLL_SECONDS", "60"))
+    APP_TIMEZONE: str = os.getenv("APP_TIMEZONE", "Asia/Kolkata")
 
     class Config:
         env_file = [

@@ -1,3 +1,4 @@
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -10,6 +11,8 @@ from app.models.models import (
     GroupMember,
     GroupInvitation,
     GuestSession,
+    UserSession,
+    UserActivityLog,
     Notification
 )
 from app.schemas.schemas import (
@@ -33,16 +36,58 @@ from app.utils.security import (
     hash_password,
     verify_password,
     create_access_token,
+    decode_access_token,
     hash_token,
     clear_guest_session_cookie,
     GUEST_COOKIE_NAME,
 )
 from app.dependencies.auth import get_current_user
 from app.routers.dashboard import DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES
+from app.services.activity_service import log_user_activity
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication & Profile"])
 
 _GOOGLE_JWKS_CLIENT = PyJWKClient("https://www.googleapis.com/oauth2/v3/certs")
+
+
+def _extract_ip_and_device(request: Request) -> tuple[Optional[str], str]:
+    xff = request.headers.get("x-forwarded-for", "")
+    ip = xff.split(",")[0].strip() if xff else (request.client.host if getattr(request, "client", None) else None)
+    ua = (request.headers.get("user-agent") or "FinMate Client").strip()[:255]
+    return ip, ua
+
+
+def _issue_session_token(db: Session, user: User, request: Request, action: str = "login") -> str:
+    jti = secrets.token_hex(16)
+    expires_at = datetime.datetime.utcnow() + datetime.timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    ip, ua = _extract_ip_and_device(request)
+    db.add(UserSession(
+        user_id=user.id,
+        jti=jti,
+        device_info=ua,
+        ip_address=ip,
+        is_revoked=False,
+        expires_at=expires_at,
+    ))
+    log_user_activity(
+        db,
+        user.id,
+        action,
+        f"Signed in ({ua[:70]})" if "login" in action else "Registered new account",
+        entity_type="session",
+        ip_address=ip,
+    )
+    db.commit()
+    return create_access_token(data={"sub": str(user.id), "email": user.email, "jti": jti})
+
+
+def _current_jti_from_request(request: Request) -> Optional[str]:
+    auth_hdr = request.headers.get("authorization", "")
+    if auth_hdr.startswith("Bearer "):
+        payload = decode_access_token(auth_hdr.split(" ", 1)[1].strip())
+        if payload:
+            return payload.get("jti")
+    return None
 
 
 def _seed_default_categories(db: Session, user_id: int):
@@ -159,8 +204,7 @@ def register(user_in: UserCreate, request: Request, response: Response, db: Sess
     _seed_default_categories(db, user.id)
     _attach_user_to_invitation(db, user, user_in.invitation_token)
 
-    # Generate JWT access token
-    access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
+    access_token = _issue_session_token(db, user, request, action="register")
 
     return TokenResponse(
         access_token=access_token,
@@ -195,7 +239,7 @@ def login(credentials: UserLogin, request: Request, response: Response, db: Sess
         raise HTTPException(status_code=400, detail="Account is deactivated")
 
     clear_guest_session_cookie(response, request)
-    access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
+    access_token = _issue_session_token(db, user, request, action="login")
 
     return TokenResponse(
         access_token=access_token,
@@ -274,7 +318,7 @@ def google_auth(
     _attach_user_to_invitation(db, user, payload.invitation_token)
     clear_guest_session_cookie(response, request)
 
-    access_token = create_access_token(data={"sub": str(user.id), "email": user.email})
+    access_token = _issue_session_token(db, user, request, action="google_login")
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
@@ -284,7 +328,15 @@ def google_auth(
 
 @router.post("/logout")
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
-    """Revokes active HTTP-only guest session (if present) and clears cookie."""
+    """Revokes active JWT session (if jti present) and HTTP-only guest session cookie."""
+    jti = _current_jti_from_request(request)
+    if jti:
+        sess = db.query(UserSession).filter(UserSession.jti == jti).first()
+        if sess:
+            sess.is_revoked = True
+            log_user_activity(db, sess.user_id, "logout", "Signed out from session", entity_type="session")
+            db.commit()
+
     raw_cookie = request.cookies.get(GUEST_COOKIE_NAME)
     if raw_cookie:
         token_hash = hash_token(raw_cookie.strip())
@@ -294,6 +346,118 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
             db.commit()
     clear_guest_session_cookie(response, request)
     return {"success": True, "message": "Signed out cleanly"}
+
+
+@router.get("/sessions")
+def get_active_sessions(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    curr_jti = _current_jti_from_request(request)
+    now = datetime.datetime.utcnow()
+    rows = (
+        db.query(UserSession)
+        .filter(
+            UserSession.user_id == current_user.id,
+            UserSession.is_revoked == False,
+            UserSession.expires_at >= now,
+        )
+        .order_by(UserSession.last_active_at.desc(), UserSession.id.desc())
+        .all()
+    )
+    return [
+        {
+            "id": s.id,
+            "device_info": s.device_info or "Web Browser",
+            "ip_address": s.ip_address or "Unknown",
+            "is_current": bool(curr_jti and s.jti == curr_jti),
+            "last_active_at": s.last_active_at.strftime("%b %d, %Y - %I:%M %p") if s.last_active_at else "",
+            "created_at": s.created_at.strftime("%b %d, %Y - %I:%M %p") if s.created_at else "",
+        }
+        for s in rows
+    ]
+
+
+@router.post("/sessions/revoke-others")
+def revoke_other_sessions(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    curr_jti = _current_jti_from_request(request)
+    q = db.query(UserSession).filter(
+        UserSession.user_id == current_user.id,
+        UserSession.is_revoked == False,
+    )
+    if curr_jti:
+        q = q.filter(UserSession.jti != curr_jti)
+    revoked_count = q.update({"is_revoked": True}, synchronize_session=False)
+    log_user_activity(
+        db,
+        current_user.id,
+        "sessions_revoked_others",
+        f"Logged out from {revoked_count} other device session(s)",
+        entity_type="session",
+    )
+    db.commit()
+    return {"message": f"Revoked {revoked_count} other session(s)", "revoked_count": revoked_count}
+
+
+@router.post("/sessions/{session_id}/revoke")
+def revoke_single_session(
+    session_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    sess = db.query(UserSession).filter(
+        UserSession.id == session_id,
+        UserSession.user_id == current_user.id,
+    ).first()
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session not found")
+    sess.is_revoked = True
+    log_user_activity(
+        db,
+        current_user.id,
+        "session_revoked",
+        f"Revoked session ({sess.device_info or 'Device'})",
+        entity_type="session",
+        entity_id=sess.id,
+    )
+    db.commit()
+    return {"message": "Session revoked"}
+
+
+@router.get("/activity")
+def get_account_activity(
+    page: int = 1,
+    limit: int = 30,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    safe_page = max(1, page)
+    safe_limit = min(max(1, limit), 100)
+    rows = (
+        db.query(UserActivityLog)
+        .filter(UserActivityLog.user_id == current_user.id)
+        .order_by(UserActivityLog.created_at.desc(), UserActivityLog.id.desc())
+        .offset((safe_page - 1) * safe_limit)
+        .limit(safe_limit)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "action": r.action,
+            "entity_type": r.entity_type,
+            "entity_id": r.entity_id,
+            "summary": r.summary,
+            "ip_address": r.ip_address,
+            "created_at": r.created_at.strftime("%b %d, %Y - %I:%M %p") if r.created_at else "",
+        }
+        for r in rows
+    ]
 
 
 @router.get("/me", response_model=UserOut)
@@ -330,6 +494,7 @@ def change_password(
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
 
     current_user.hashed_password = hash_password(body.new_password)
+    log_user_activity(db, current_user.id, "password_changed", "Updated account password", entity_type="security")
     db.commit()
     return {"message": "Password changed successfully"}
 

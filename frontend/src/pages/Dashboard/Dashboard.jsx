@@ -42,6 +42,7 @@ export default function Dashboard({
   transactions = [],
   recurringBills = [],
   userGroups = [],
+  savingsData = null,
   pendingSummary = null,
   period = "this_month",
   onPeriodChange,
@@ -922,6 +923,103 @@ export default function Dashboard({
           )}
         </section>
       </div>
+
+      {/* ============================================================== */}
+      {/* 5B. SAVINGS GOALS PROGRESS                                     */}
+      {/* ============================================================== */}
+      <section className="panel" style={{ marginBottom: "24px" }}>
+        <div className="panel-heading">
+          <div>
+            <h3>Savings Goals Progress</h3>
+            <p>
+              {savingsData && Number(savingsData.total_goals || 0) > 0
+                ? `${savingsData.active_goals} active • Saved ${formatAmount(savingsData.total_saved || 0)} of ${formatAmount(savingsData.total_target || 0)}`
+                : "Dedicated targets separated from monthly expenses"}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => onNavigate("Savings")}
+            style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+          >
+            <span>Manage Goals</span>
+            <ChevronRight size={14} />
+          </button>
+        </div>
+
+        {!savingsData || !savingsData.goals || savingsData.goals.length === 0 ? (
+          <div className="dash-empty-box">
+            <PiggyBank size={22} className="dash-empty-icon" />
+            <p>No savings goals created yet. Start building an emergency fund or trip target.</p>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => onNavigate("Savings")}
+            >
+              Create Savings Goal
+            </button>
+          </div>
+        ) : (
+          <div className="dash-savings-grid">
+            {savingsData.goals.slice(0, 3).map((goal) => {
+              const pct = Math.min(100, Math.round(Number(goal.progress_percentage ?? goal.progress_percent ?? 0)));
+              const isCompleted = goal.status === "completed" || pct >= 100;
+              return (
+                <div
+                  key={goal.id}
+                  className="dash-savings-card"
+                  onClick={() => onNavigate("Savings")}
+                >
+                  <div className="dash-savings-card-top">
+                    <div className="dash-savings-title-wrap">
+                      <div
+                        className="dash-icon-box"
+                        style={{
+                          background: isCompleted ? "rgba(13, 148, 136, 0.14)" : "rgba(79, 70, 229, 0.12)",
+                          color: isCompleted ? "#0D9488" : "#4F46E5",
+                        }}
+                      >
+                        <PiggyBank size={16} />
+                      </div>
+                      <div>
+                        <strong>{goal.name}</strong>
+                        <span>
+                          {goal.target_date ? `Target: ${goal.target_date}` : "No target date"}
+                        </span>
+                      </div>
+                    </div>
+                    <span className={`dash-savings-pct ${isCompleted ? "done" : ""}`}>
+                      {pct}%
+                    </span>
+                  </div>
+
+                  <div className="dash-savings-bar-track">
+                    <div
+                      className="dash-savings-bar-fill"
+                      style={{
+                        width: `${pct}%`,
+                        background: isCompleted ? "#0D9488" : "#4F46E5",
+                      }}
+                    />
+                  </div>
+
+                  <div className="dash-savings-amounts tabular-nums">
+                    <span>
+                      Saved <strong>{formatAmount(goal.saved_amount || 0)}</strong> / {formatAmount(goal.target_amount || 0)}
+                    </span>
+                    <span style={{ color: "var(--text-muted, #64748B)" }}>
+                      {Number(goal.remaining_amount || 0) > 0
+                        ? `${formatAmount(goal.remaining_amount)} left`
+                        : "Goal reached"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* ============================================================== */}
       {/* 6. RECENT TRANSACTIONS (Mobile Cards + Desktop Table)          */}

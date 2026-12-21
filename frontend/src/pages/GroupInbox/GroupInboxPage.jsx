@@ -19,6 +19,7 @@ import { confirmAction, confirmDelete, showError, showSuccess } from "../../util
 import { CategoryIcon, GroupTypeIcon } from "../../utils/icons";
 import PageSkeleton from "../../components/common/LoadingSkeleton";
 import AddGroupExpenseModal from "../Groups/AddGroupExpenseModal";
+import ReceiptPreviewModal from "../../components/common/ReceiptPreviewModal";
 
 export default function GroupInboxPage({ currentUser, onOpenGroup }) {
   const [items, setItems] = useState([]);
@@ -786,53 +787,10 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
       )}
 
       {/* RECEIPT ATTACHMENT PREVIEW MODAL */}
-      {viewingReceiptUrl && (
-        <div
-          className="modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setViewingReceiptUrl(null);
-          }}
-        >
-          <div className="modal-card" style={{ maxWidth: "520px" }}>
-            <div className="modal-header">
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <FileText size={20} color="#4F46E5" />
-                <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 700 }}>Payment Receipt Proof</h3>
-              </div>
-              <button
-                type="button"
-                className="modal-close-btn"
-                onClick={() => setViewingReceiptUrl(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="modal-body" style={{ textAlign: "center", padding: "18px" }}>
-              {viewingReceiptUrl.toLowerCase().endsWith(".pdf") ? (
-                <div style={{ padding: "24px 10px" }}>
-                  <FileText size={44} color="#DC2626" style={{ margin: "0 auto 12px" }} />
-                  <p style={{ fontWeight: 600, marginBottom: "14px" }}>PDF Receipt Attached</p>
-                  <a
-                    href={viewingReceiptUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="primary-button"
-                    style={{ textDecoration: "none" }}
-                  >
-                    Open PDF Receipt
-                  </a>
-                </div>
-              ) : (
-                <img
-                  src={viewingReceiptUrl}
-                  alt="Expense receipt"
-                  style={{ maxWidth: "100%", maxHeight: "65vh", borderRadius: "10px", objectFit: "contain" }}
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <ReceiptPreviewModal
+        url={viewingReceiptUrl}
+        onClose={() => setViewingReceiptUrl(null)}
+      />
 
       {/* LEGACY REJECT REASON MODAL */}
       {rejectingId && (

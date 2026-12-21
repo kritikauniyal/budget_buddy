@@ -279,6 +279,111 @@ export const api = {
     });
   },
 
+  deleteBudget: async (budgetId) => {
+    return await request(`/api/budgets/${budgetId}`, {
+      method: "DELETE",
+    });
+  },
+
+  deleteCategoryBudget: async (categoryId, month, year) => {
+    const parts = [];
+    if (month) parts.push(`month=${month}`);
+    if (year) parts.push(`year=${year}`);
+    const qs = parts.length > 0 ? `?${parts.join("&")}` : "";
+    return await request(`/api/budgets/category/${categoryId}${qs}`, {
+      method: "DELETE",
+    });
+  },
+
+  // Savings Goals API
+  getSavingsGoals: async () => {
+    return await request("/api/savings");
+  },
+
+  createSavingsGoal: async (data) => {
+    return await request("/api/savings", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  updateSavingsGoal: async (id, data) => {
+    return await request(`/api/savings/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+
+  deleteSavingsGoal: async (id) => {
+    return await request(`/api/savings/${id}`, {
+      method: "DELETE",
+    });
+  },
+
+  depositSavingsGoal: async (id, amount, note = "") => {
+    return await request(`/api/savings/${id}/deposit`, {
+      method: "POST",
+      body: JSON.stringify({ amount, note }),
+    });
+  },
+
+  withdrawSavingsGoal: async (id, amount, note = "") => {
+    return await request(`/api/savings/${id}/withdraw`, {
+      method: "POST",
+      body: JSON.stringify({ amount, note }),
+    });
+  },
+
+  getSavingsGoalHistory: async (id) => {
+    return await request(`/api/savings/${id}/history`);
+  },
+
+  // Duplicate Expense Checks
+  checkPersonalDuplicate: async (data) => {
+    return await request("/api/expenses/check-duplicate", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  checkGroupDuplicate: async (groupId, data) => {
+    return await request(`/api/groups/${groupId}/expenses/check-duplicate`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  // Account Security Sessions & Activity Logs
+  getSessions: async () => {
+    return await request("/api/auth/sessions");
+  },
+
+  revokeSession: async (sessionId) => {
+    return await request(`/api/auth/sessions/${sessionId}/revoke`, {
+      method: "POST",
+    });
+  },
+
+  revokeOtherSessions: async () => {
+    return await request("/api/auth/sessions/revoke-others", {
+      method: "POST",
+    });
+  },
+
+  getAccountActivity: async (page = 1, limit = 30) => {
+    return await request(`/api/auth/activity?page=${page}&limit=${limit}`);
+  },
+
+  getAuthorizedReceiptUrl: (receiptUrl, download = false) => {
+    if (!receiptUrl) return "";
+    const token = localStorage.getItem("budget_buddy_token") || "";
+    const sep = receiptUrl.includes("?") ? "&" : "?";
+    const parts = [];
+    if (token) parts.push(`token=${encodeURIComponent(token)}`);
+    if (download) parts.push("download=1");
+    return parts.length > 0 ? `${API_BASE_URL}${receiptUrl}${sep}${parts.join("&")}` : `${API_BASE_URL}${receiptUrl}`;
+  },
+
   // Group Inbox API
   getGroupInbox: async (statusFilter = "", groupId = null) => {
     const parts = [];
@@ -308,35 +413,72 @@ export const api = {
     });
   },
 
-  // Reports API
-  getReportData: async (period = "this_month", startDate = "", endDate = "") => {
-    const parts = [`period=${encodeURIComponent(period)}`];
-    if (startDate) parts.push(`start_date=${encodeURIComponent(startDate)}`);
-    if (endDate) parts.push(`end_date=${encodeURIComponent(endDate)}`);
-    return await request(`/api/reports/data?${parts.join("&")}`);
+  // Reports API (supports Personal, Groups, Combined + Daily/Monthly/Yearly/Custom + Filters)
+  _buildReportQs: (optsOrPeriod = "this_month", startDate = "", endDate = "", includeToken = false) => {
+    const opts =
+      typeof optsOrPeriod === "object" && optsOrPeriod !== null
+        ? optsOrPeriod
+        : { period: optsOrPeriod, startDate, endDate };
+    const parts = [`period=${encodeURIComponent(opts.period || "this_month")}`];
+    if (opts.mode) parts.push(`mode=${encodeURIComponent(opts.mode)}`);
+    if (opts.month) parts.push(`month=${encodeURIComponent(opts.month)}`);
+    if (opts.year) parts.push(`year=${encodeURIComponent(opts.year)}`);
+    if (opts.startDate) parts.push(`start_date=${encodeURIComponent(opts.startDate)}`);
+    if (opts.endDate) parts.push(`end_date=${encodeURIComponent(opts.endDate)}`);
+    if (opts.groupId) parts.push(`group_id=${encodeURIComponent(opts.groupId)}`);
+    if (opts.category) parts.push(`category=${encodeURIComponent(opts.category)}`);
+    if (opts.paymentMethod) parts.push(`payment_method=${encodeURIComponent(opts.paymentMethod)}`);
+    if (includeToken) {
+      const token = localStorage.getItem("budget_buddy_token") || "";
+      if (token) parts.push(`token=${encodeURIComponent(token)}`);
+    }
+    return parts.join("&");
   },
 
-  getReportCsvUrl: (period = "this_month", startDate = "", endDate = "") => {
-    const token = localStorage.getItem("budget_buddy_token") || "";
-    const parts = [`period=${encodeURIComponent(period)}`];
-    if (startDate) parts.push(`start_date=${encodeURIComponent(startDate)}`);
-    if (endDate) parts.push(`end_date=${encodeURIComponent(endDate)}`);
-    if (token) parts.push(`token=${encodeURIComponent(token)}`);
-    return `${API_BASE_URL}/api/reports/export/csv?${parts.join("&")}`;
+  getReportData: async (optsOrPeriod = "this_month", startDate = "", endDate = "") => {
+    const qs = api._buildReportQs(optsOrPeriod, startDate, endDate, false);
+    return await request(`/api/reports/data?${qs}`);
   },
 
-  getReportPdfUrl: (period = "this_month", startDate = "", endDate = "") => {
-    const token = localStorage.getItem("budget_buddy_token") || "";
-    const parts = [`period=${encodeURIComponent(period)}`];
-    if (startDate) parts.push(`start_date=${encodeURIComponent(startDate)}`);
-    if (endDate) parts.push(`end_date=${encodeURIComponent(endDate)}`);
-    if (token) parts.push(`token=${encodeURIComponent(token)}`);
-    return `${API_BASE_URL}/api/reports/export/pdf?${parts.join("&")}`;
+  getReportCsvUrl: (optsOrPeriod = "this_month", startDate = "", endDate = "") => {
+    const qs = api._buildReportQs(optsOrPeriod, startDate, endDate, true);
+    return `${API_BASE_URL}/api/reports/export/csv?${qs}`;
+  },
+
+  getReportExcelUrl: (optsOrPeriod = "this_month", startDate = "", endDate = "") => {
+    const qs = api._buildReportQs(optsOrPeriod, startDate, endDate, true);
+    return `${API_BASE_URL}/api/reports/export/excel?${qs}`;
+  },
+
+  getReportPdfUrl: (optsOrPeriod = "this_month", startDate = "", endDate = "") => {
+    const qs = api._buildReportQs(optsOrPeriod, startDate, endDate, true);
+    return `${API_BASE_URL}/api/reports/export/pdf?${qs}`;
   },
 
   // Notifications API
-  getNotifications: async () => {
-    return await request("/api/notifications");
+  getNotifications: async (params = {}) => {
+    const parts = [];
+    if (params.unreadOnly) parts.push("unread_only=true");
+    if (params.typeFilter) parts.push(`type_filter=${encodeURIComponent(params.typeFilter)}`);
+    if (params.page) parts.push(`page=${params.page}`);
+    if (params.limit) parts.push(`limit=${params.limit}`);
+    const qs = parts.length > 0 ? `?${parts.join("&")}` : "";
+    return await request(`/api/notifications${qs}`);
+  },
+
+  getUnreadNotificationCount: async () => {
+    return await request("/api/notifications/unread-count");
+  },
+
+  getNotificationPreferences: async () => {
+    return await request("/api/notifications/preferences");
+  },
+
+  updateNotificationPreferences: async (prefs) => {
+    return await request("/api/notifications/preferences", {
+      method: "PUT",
+      body: JSON.stringify(prefs),
+    });
   },
 
   markNotificationRead: async (id) => {
@@ -555,6 +697,29 @@ export const api = {
     return await request(`/api/recurring/${id}/log-now`, {
       method: "POST",
     });
+  },
+
+  updateRecurringExpense: async (id, data) => {
+    return await request(`/api/recurring/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+
+  pauseRecurringExpense: async (id) => {
+    return await request(`/api/recurring/${id}/pause`, { method: "POST" });
+  },
+
+  resumeRecurringExpense: async (id) => {
+    return await request(`/api/recurring/${id}/resume`, { method: "POST" });
+  },
+
+  cancelRecurringExpense: async (id) => {
+    return await request(`/api/recurring/${id}/cancel`, { method: "POST" });
+  },
+
+  getRecurringHistory: async (id) => {
+    return await request(`/api/recurring/${id}/history`);
   },
 };
 

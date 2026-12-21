@@ -85,5 +85,50 @@ export const showError = (title, text = "") => {
   });
 };
 
+// Duplicate Expense Warning Dialog ("Continue Anyway", "Review Existing Expense", "Cancel")
+export const confirmDuplicateExpense = async (matches = []) => {
+  const esc = (str) =>
+    String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const rowsHtml = (matches || [])
+    .slice(0, 3)
+    .map(
+      (m) => `
+      <div style="text-align:left;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;margin-top:6px;background:#f8fafc;font-size:13px;">
+        <div style="font-weight:700;color:#0f172a;">${esc(m.title || m.description || "Expense")}</div>
+        <div style="color:#475569;margin-top:2px;">
+          ₹${Number(m.amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })} • ${esc(m.date || "")} • ${esc(m.category || m.category_name || "Other")} • ${esc(m.payment_method || "UPI")}
+        </div>
+      </div>`
+    )
+    .join("");
+
+  const result = await Swal.fire({
+    title: "Possible Duplicate Expense",
+    html: `<p style="margin:0 0 8px;font-size:14px;color:#475569;">An expense with similar details already exists. Do you want to continue?</p>${rowsHtml}`,
+    icon: "warning",
+    showCancelButton: true,
+    showDenyButton: true,
+    confirmButtonText: "Continue Anyway",
+    denyButtonText: "Review Existing Expense",
+    cancelButtonText: "Cancel",
+    confirmButtonColor: "#4F46E5",
+    denyButtonColor: "#0D9488",
+    cancelButtonColor: "#64748b",
+    customClass: {
+      popup: "swal-mobile-popup",
+      title: "swal-mobile-title"
+    }
+  });
+
+  if (result.isConfirmed) return "continue";
+  if (result.isDenied) return "review";
+  return "cancel";
+};
+
 export default Swal;
 

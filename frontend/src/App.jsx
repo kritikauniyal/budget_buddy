@@ -13,6 +13,7 @@ const ExpensesPage = lazy(() => import("./pages/Expenses/ExpensesPage"));
 const TransactionsPage = lazy(() => import("./pages/Transactions/TransactionsPage"));
 const CategoriesPage = lazy(() => import("./pages/Categories/CategoriesPage"));
 const BudgetsPage = lazy(() => import("./pages/Budgets/BudgetsPage"));
+const SavingsPage = lazy(() => import("./pages/Savings/SavingsPage"));
 const RecurringPage = lazy(() => import("./pages/Recurring/RecurringPage"));
 const GroupInboxPage = lazy(() => import("./pages/GroupInbox/GroupInboxPage"));
 const GroupsPage = lazy(() => import("./pages/Groups/GroupsPage"));
@@ -48,6 +49,7 @@ function MainApp() {
   const [transactions, setTransactions] = useState([]);
   const [recurringBills, setRecurringBills] = useState([]);
   const [userGroups, setUserGroups] = useState([]);
+  const [savingsGoals, setSavingsGoals] = useState(null);
   const [pendingSummary, setPendingSummary] = useState({ total_pending: 0, overdue_count: 0, awaiting_confirmation_count: 0 });
   const [pendingFocusExpenseId, setPendingFocusExpenseId] = useState(null);
 
@@ -117,11 +119,12 @@ function MainApp() {
       setBackend(health);
 
       if (isAuthenticated) {
-        const [dash, grps, rec, pend] = await Promise.all([
+        const [dash, grps, rec, pend, sav] = await Promise.all([
           user?.is_guest ? Promise.resolve(null) : api.getDashboard(period, startDate, endDate),
           api.getGroups().catch(() => []),
           user?.is_guest ? Promise.resolve([]) : api.getRecurringExpenses().catch(() => []),
           api.getPendingExpensesSummary().catch(() => ({ total_pending: 0, overdue_count: 0, awaiting_confirmation_count: 0 })),
+          user?.is_guest ? Promise.resolve(null) : api.getSavingsGoals().catch(() => null),
         ]);
         if (dash) {
           setDashboardSummary(dash.summary || {});
@@ -133,6 +136,7 @@ function MainApp() {
         setUserGroups(grps || []);
         setRecurringBills(rec || []);
         if (pend) setPendingSummary(pend);
+        setSavingsGoals(sav || null);
       }
     } catch (err) {
       console.warn("API request failed:", err);
@@ -300,6 +304,18 @@ function MainApp() {
       setGroupInitialTab(tab);
       setPendingFocusExpenseId(pendingExpId ? parseInt(pendingExpId, 10) : null);
       setActivePage("Groups");
+      return;
+    }
+    if (actionUrl.startsWith("/budgets")) {
+      setActivePage("Budgets");
+    } else if (actionUrl.startsWith("/savings")) {
+      setActivePage("Savings");
+    } else if (actionUrl.startsWith("/recurring")) {
+      setActivePage("Recurring");
+    } else if (actionUrl.startsWith("/expenses")) {
+      setActivePage("Expenses");
+    } else if (actionUrl.startsWith("/reports")) {
+      setActivePage("Reports");
     }
   };
 
@@ -344,6 +360,7 @@ function MainApp() {
       transactions,
       recurringBills,
       userGroups,
+      savingsData: savingsGoals,
       pendingSummary,
       period,
       onPeriodChange: setPeriod,
@@ -384,6 +401,8 @@ function MainApp() {
         return <CategoriesPage />;
       case "Budgets":
         return <BudgetsPage />;
+      case "Savings":
+        return <SavingsPage />;
       case "Recurring":
         return <RecurringPage />;
       case "Reports":

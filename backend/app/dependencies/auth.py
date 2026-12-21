@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import Depends, HTTPException, status, Header, Query, Request
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models.models import User, GuestSession
+from app.models.models import User, GuestSession, UserSession
 from app.utils.security import decode_access_token, hash_token, GUEST_COOKIE_NAME
 
 
@@ -24,6 +24,21 @@ def _resolve_user_from_jwt(token: str, db: Session) -> Optional[User]:
 
     if user is None and "user_id" in payload:
         user = db.query(User).filter(User.id == int(payload["user_id"])).first()
+
+    # Check active login session revocation when token carries a session jti
+    jti = payload.get("jti")
+    if user and jti:
+        sess = db.query(UserSession).filter(UserSession.jti == str(jti)).first()
+        if sess:
+            now = datetime.datetime.utcnow()
+            if sess.is_revoked or sess.expires_at < now:
+                return None
+            if not sess.last_active_at or (now - sess.last_active_at).total_seconds() > 300:
+                sess.last_active_at = now
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
 
     return user
 

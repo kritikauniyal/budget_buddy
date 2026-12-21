@@ -22,7 +22,8 @@ from app.routers import (
     groups,
     invitations,
     recurring,
-    uploads
+    uploads,
+    savings,
 )
 
 # Relative directory paths
@@ -77,6 +78,40 @@ try:
                 _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN cancelled_at DATETIME NULL"))
             _conn.execute(sa_text("UPDATE group_expenses SET status = 'confirmed' WHERE status IS NULL OR status = ''"))
             _conn.execute(sa_text("UPDATE group_expenses SET reported_by = paid_by WHERE reported_by IS NULL"))
+            _conn.commit()
+    if "monthly_budgets" in _insp.get_table_names():
+        _mb_cols = [c["name"] for c in _insp.get_columns("monthly_budgets")]
+        with engine.connect() as _conn:
+            if "start_date" not in _mb_cols:
+                _conn.execute(sa_text("ALTER TABLE monthly_budgets ADD COLUMN start_date DATE NULL"))
+            if "end_date" not in _mb_cols:
+                _conn.execute(sa_text("ALTER TABLE monthly_budgets ADD COLUMN end_date DATE NULL"))
+            _conn.commit()
+    if "group_settlements" in _insp.get_table_names():
+        _gs_cols = [c["name"] for c in _insp.get_columns("group_settlements")]
+        with engine.connect() as _conn:
+            if "payment_date" not in _gs_cols:
+                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN payment_date DATE NULL"))
+            if "receipt_url" not in _gs_cols:
+                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN receipt_url VARCHAR(255) NULL"))
+            if "status" not in _gs_cols:
+                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN status VARCHAR(20) NULL DEFAULT 'recorded'"))
+            _conn.commit()
+    if "recurring_expenses" in _insp.get_table_names():
+        _rec_cols = [c["name"] for c in _insp.get_columns("recurring_expenses")]
+        with engine.connect() as _conn:
+            if "scope" not in _rec_cols:
+                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN scope VARCHAR(20) NULL DEFAULT 'personal'"))
+            if "group_id" not in _rec_cols:
+                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN group_id INT NULL"))
+            if "payment_method" not in _rec_cols:
+                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN payment_method VARCHAR(50) NULL DEFAULT 'UPI'"))
+            if "end_date" not in _rec_cols:
+                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN end_date DATE NULL"))
+            if "status" not in _rec_cols:
+                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN status VARCHAR(20) NULL DEFAULT 'active'"))
+            if "last_run_at" not in _rec_cols:
+                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN last_run_at DATETIME NULL"))
             _conn.commit()
 except Exception:
     pass
@@ -134,6 +169,7 @@ app.include_router(groups.router)
 app.include_router(invitations.router)
 app.include_router(recurring.router)
 app.include_router(uploads.router)
+app.include_router(savings.router)
 
 @app.get("/api/logo.png", tags=["Branding"])
 def get_brand_logo():

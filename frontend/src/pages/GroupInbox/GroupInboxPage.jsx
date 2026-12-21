@@ -57,8 +57,14 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
       setError("");
       try {
         const gid = selectedGroupId ? parseInt(selectedGroupId, 10) : null;
-        const data = await api.getGroupInbox(statusFilter, gid);
+        const [data, grpData] = await Promise.all([
+          api.getGroupInbox(statusFilter, gid),
+          api.getGroups().catch(() => null),
+        ]);
         setItems(Array.isArray(data) ? data : []);
+        if (Array.isArray(grpData)) {
+          setGroups(grpData);
+        }
       } catch (err) {
         setError(err.message || "Could not load Group Inbox expenses.");
         setItems([]);
@@ -69,10 +75,6 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
     },
     [statusFilter, selectedGroupId]
   );
-
-  useEffect(() => {
-    loadGroups();
-  }, [loadGroups]);
 
   useEffect(() => {
     loadInbox();

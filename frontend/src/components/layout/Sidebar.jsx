@@ -68,6 +68,7 @@ export default function Sidebar({
 
   const guestMenuItems = [
     { id: "Groups", title: "My Groups", icon: Users, hasDropdown: true },
+    { id: "Group Inbox", title: "Group Inbox", icon: Inbox },
     { id: "Notifications", title: "Activity", icon: Bell },
     { id: "Profile", title: "Guest Profile", icon: User },
   ];

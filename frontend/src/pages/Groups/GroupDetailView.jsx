@@ -703,22 +703,31 @@ export default function GroupDetailView({
 
                       <div className="group-inbox-sub-row">
                         <span>
-                          Paid by <strong style={{ color: isPayer ? "#4F46E5" : "inherit" }}>{isPayer ? "You" : e.payer_name}</strong> • {e.expense_date}
+                          Paid by <strong style={{ color: isPayer ? "#4F46E5" : "inherit" }}>{isPayer ? "You" : e.payer_name}</strong> • {e.expense_date} • {e.category_name} • {e.payment_method}
                         </span>
 
-                        <span
-                          className="group-inbox-share-pill"
-                          style={{
-                            background: isPayer ? "#f0fdf4" : mySplit ? "#fef2f2" : "#f8fafc",
-                            color: isPayer ? "#16a34a" : mySplit ? "#dc2626" : "#64748b"
-                          }}
-                        >
-                          {isPayer
-                            ? `You lent ₹${(e.amount - (mySplit?.owed_amount || 0)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
-                            : mySplit
-                            ? `You owe ₹${mySplit.owed_amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
-                            : "Not involved"}
-                        </span>
+                        <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                          <span
+                            className={`status-pill ${e.splits?.every((s) => s.is_settled) ? "pill-normal" : "pill-warning"}`}
+                            style={{ fontSize: "0.7rem", padding: "2px 8px" }}
+                          >
+                            {e.splits?.every((s) => s.is_settled) ? "Settled" : "Unsettled"}
+                          </span>
+
+                          <span
+                            className="group-inbox-share-pill"
+                            style={{
+                              background: isPayer ? "#f0fdf4" : mySplit ? "#fef2f2" : "#f8fafc",
+                              color: isPayer ? "#16a34a" : mySplit ? "#dc2626" : "#64748b"
+                            }}
+                          >
+                            {isPayer
+                              ? `You lent ₹${(e.amount - (mySplit?.owed_amount || 0)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                              : mySplit
+                              ? `You owe ₹${mySplit.owed_amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                              : "Not involved"}
+                          </span>
+                        </div>
                       </div>
 
                       {/* Split Tags */}

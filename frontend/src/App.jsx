@@ -289,6 +289,13 @@ function MainApp() {
       switch (activePage) {
         case "Notifications":
           return <NotificationsPage />;
+        case "Group Inbox":
+          return (
+            <GroupInboxPage
+              currentUser={user}
+              onOpenGroup={handleInviteOpenGroup}
+            />
+          );
         case "Profile":
           return <ProfilePage />;
         case "Groups":

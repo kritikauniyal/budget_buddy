@@ -10,7 +10,8 @@ import {
   TrendingDown,
   CheckCircle2,
   AlertCircle,
-  ChevronRight
+  ChevronRight,
+  Clock
 } from "lucide-react";
 import api from "../../services/api";
 import GroupDetailView from "./GroupDetailView";
@@ -24,7 +25,9 @@ export default function GroupsPage({
   selectedGroupId: propGroupId = null,
   onSelectGroup,
   externalAddTrigger = null,
-  initialTab = "expenses"
+  initialTab = "expenses",
+  initialPendingExpenseId = null,
+  onPendingHandled = null
 }) {
   const [groups, setGroups] = useState([]);
   const [selectedGroupId, setSelectedGroupId] = useState(propGroupId);
@@ -112,6 +115,8 @@ export default function GroupsPage({
         currentUser={currentUser}
         externalAddTrigger={externalAddTrigger}
         initialTab={detailInitialTab || "expenses"}
+        initialPendingExpenseId={initialPendingExpenseId}
+        onPendingHandled={onPendingHandled}
         onBack={() => {
           setDetailInitialTab("expenses");
           handleSelectGroup(null);
@@ -262,6 +267,29 @@ export default function GroupsPage({
                       {g.my_role === "admin" ? "Admin" : g.my_role === "guest" ? "Guest" : "Member"}
                     </span>
                   </div>
+
+                  {g.pending_count > 0 && (
+                    <div
+                      style={{
+                        marginTop: "10px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        padding: "4px 10px",
+                        borderRadius: "999px",
+                        fontSize: "0.75rem",
+                        fontWeight: 700,
+                        background: g.overdue_count > 0 ? "#FEF2F2" : "#FFFBEB",
+                        color: g.overdue_count > 0 ? "#DC2626" : "#B45309",
+                        border: g.overdue_count > 0 ? "1px solid #FECACA" : "1px solid #FDE68A"
+                      }}
+                    >
+                      <Clock size={12} />
+                      <span>
+                        {g.pending_count} Pending Amount{g.overdue_count > 0 ? ` • ${g.overdue_count} Overdue` : ""}
+                      </span>
+                    </div>
+                  )}
 
                   {g.description && (
                     <p style={{

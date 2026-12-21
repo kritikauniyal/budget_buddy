@@ -48,6 +48,8 @@ function MainApp() {
   const [transactions, setTransactions] = useState([]);
   const [recurringBills, setRecurringBills] = useState([]);
   const [userGroups, setUserGroups] = useState([]);
+  const [pendingSummary, setPendingSummary] = useState({ total_pending: 0, overdue_count: 0, awaiting_confirmation_count: 0 });
+  const [pendingFocusExpenseId, setPendingFocusExpenseId] = useState(null);
 
   // Invitation Flow State
   const [pendingInvite, setPendingInvite] = useState(null);
@@ -115,10 +117,11 @@ function MainApp() {
       setBackend(health);
 
       if (isAuthenticated) {
-        const [dash, grps, rec] = await Promise.all([
+        const [dash, grps, rec, pend] = await Promise.all([
           user?.is_guest ? Promise.resolve(null) : api.getDashboard(period, startDate, endDate),
           api.getGroups().catch(() => []),
           user?.is_guest ? Promise.resolve([]) : api.getRecurringExpenses().catch(() => []),
+          api.getPendingExpensesSummary().catch(() => ({ total_pending: 0, overdue_count: 0, awaiting_confirmation_count: 0 })),
         ]);
         if (dash) {
           setDashboardSummary(dash.summary || {});
@@ -129,6 +132,7 @@ function MainApp() {
         }
         setUserGroups(grps || []);
         setRecurringBills(rec || []);
+        if (pend) setPendingSummary(pend);
       }
     } catch (err) {
       console.warn("API request failed:", err);
@@ -284,12 +288,27 @@ function MainApp() {
     );
   }
 
+  const handleNotificationAction = (actionUrl) => {
+    if (!actionUrl) return;
+    const match = actionUrl.match(/\/groups\/(\d+)(?:\?(.*))?/);
+    if (match) {
+      const gid = parseInt(match[1], 10);
+      const query = new URLSearchParams(match[2] || "");
+      const tab = query.get("tab") || "expenses";
+      const pendingExpId = query.get("pending_expense");
+      setSelectedGroupId(gid);
+      setGroupInitialTab(tab);
+      setPendingFocusExpenseId(pendingExpId ? parseInt(pendingExpId, 10) : null);
+      setActivePage("Groups");
+    }
+  };
+
   const renderActiveModule = () => {
     // Strictly restrict guest users to their joined Groups, Activity, and Profile
     if (user?.is_guest) {
       switch (activePage) {
         case "Notifications":
-          return <NotificationsPage />;
+          return <NotificationsPage onOpenAction={handleNotificationAction} />;
         case "Group Inbox":
           return (
             <GroupInboxPage
@@ -309,6 +328,8 @@ function MainApp() {
               selectedGroupId={selectedGroupId}
               onSelectGroup={setSelectedGroupId}
               initialTab={groupInitialTab}
+              initialPendingExpenseId={pendingFocusExpenseId}
+              onPendingHandled={() => setPendingFocusExpenseId(null)}
               externalAddTrigger={groupExpenseTrigger}
             />
           );
@@ -323,6 +344,7 @@ function MainApp() {
       transactions,
       recurringBills,
       userGroups,
+      pendingSummary,
       period,
       onPeriodChange: setPeriod,
       startDate,
@@ -347,6 +369,8 @@ function MainApp() {
             selectedGroupId={selectedGroupId}
             onSelectGroup={setSelectedGroupId}
             initialTab={groupInitialTab}
+            initialPendingExpenseId={pendingFocusExpenseId}
+            onPendingHandled={() => setPendingFocusExpenseId(null)}
             externalAddTrigger={groupExpenseTrigger}
           />
         );
@@ -365,9 +389,9 @@ function MainApp() {
       case "Reports":
         return <ReportsPage />;
       case "Group Inbox":
-        return <GroupInboxPage />;
+        return <GroupInboxPage currentUser={user} onOpenGroup={handleInviteOpenGroup} />;
       case "Notifications":
-        return <NotificationsPage />;
+        return <NotificationsPage onOpenAction={handleNotificationAction} />;
       case "Profile":
         return <ProfilePage />;
       case "More":
@@ -390,6 +414,7 @@ function MainApp() {
         onOpenAuth={() => {}}
         selectedGroupId={selectedGroupId}
         onSelectGroup={setSelectedGroupId}
+        pendingSummary={pendingSummary}
         onTriggerGroupExpense={() => setGroupExpenseTrigger((prev) => prev + 1)}
       >
         {user?.is_guest && guestRecoveryCode && (

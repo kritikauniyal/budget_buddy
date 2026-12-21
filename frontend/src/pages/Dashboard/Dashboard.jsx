@@ -42,6 +42,7 @@ export default function Dashboard({
   transactions = [],
   recurringBills = [],
   userGroups = [],
+  pendingSummary = null,
   period = "this_month",
   onPeriodChange,
   startDate = "",
@@ -838,6 +839,26 @@ export default function Dashboard({
               <ChevronRight size={14} />
             </button>
           </div>
+
+          {pendingSummary && pendingSummary.total_pending > 0 && (
+            <div
+              className="dash-pending-summary-strip"
+              onClick={() => onNavigate("Group Inbox")}
+            >
+              <div className="dash-pending-summary-left">
+                <strong>
+                  {pendingSummary.total_pending} Pending Group Expense{pendingSummary.total_pending === 1 ? "" : "s"}
+                </strong>
+                <span>
+                  {pendingSummary.overdue_count > 0
+                    ? `${pendingSummary.overdue_count} overdue (72h+) • `
+                    : ""}
+                  {pendingSummary.awaiting_confirmation_count} awaiting confirmation
+                </span>
+              </div>
+              <span className="dash-pending-action-chip">Confirm</span>
+            </div>
+          )}
 
           {groupsList.length === 0 ? (
             <div className="dash-empty-box">

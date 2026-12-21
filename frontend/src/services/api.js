@@ -414,6 +414,27 @@ export const api = {
     });
   },
 
+  confirmGroupExpense: async (groupId, expenseId, data) => {
+    return await request(`/api/groups/${groupId}/expenses/${expenseId}/confirm`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  cancelPendingGroupExpense: async (groupId, expenseId) => {
+    return await request(`/api/groups/${groupId}/expenses/${expenseId}/cancel`, {
+      method: "POST",
+    });
+  },
+
+  getPendingExpensesSummary: async () => {
+    return await request("/api/groups/pending/summary");
+  },
+
+  getPendingExpenseReminders: async (groupId, expenseId) => {
+    return await request(`/api/groups/${groupId}/expenses/${expenseId}/reminders`);
+  },
+
   getGroupBalances: async (groupId) => {
     return await request(`/api/groups/${groupId}/balances`);
   },

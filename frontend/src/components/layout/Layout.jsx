@@ -14,6 +14,7 @@ export default function Layout({
   onLogout,
   onOpenAuth,
   selectedGroupId,
+  pendingSummary,
   onTriggerGroupExpense,
   children
 }) {
@@ -58,6 +59,7 @@ export default function Layout({
           onLogout={onLogout}
           onNavigate={navigateTo}
           onQuickAdd={handleQuickAddClick}
+          pendingCount={pendingSummary?.total_pending || 0}
           inGroupDetail={activePage === "Groups" && Boolean(selectedGroupId)}
         />
 

@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { Bell, CheckCheck, AlertTriangle, AlertOctagon, Info, CheckCircle2 } from "lucide-react";
+import { Bell, CheckCheck, AlertTriangle, AlertOctagon, Info, Clock, ArrowRight } from "lucide-react";
 import api from "../../services/api";
 
-export default function NotificationsPage() {
+export default function NotificationsPage({ onOpenAction }) {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -66,8 +66,9 @@ export default function NotificationsPage() {
           </div>
         ) : (
           notifications.map((note) => {
-            const isDanger = note.type === "budget_exceeded";
-            const isWarning = note.type === "budget_warning";
+            const isDanger = note.type === "budget_exceeded" || note.type === "pending_overdue";
+            const isWarning = note.type === "budget_warning" || note.type === "pending_reminder";
+            const isPendingType = note.type === "pending_reminder" || note.type === "pending_overdue";
 
             return (
               <div
@@ -76,7 +77,11 @@ export default function NotificationsPage() {
                 onClick={() => !note.is_read && handleMarkRead(note.id)}
               >
                 <div className="note-icon-col">
-                  {isDanger ? (
+                  {note.type === "pending_overdue" ? (
+                    <AlertOctagon size={20} className="text-danger" />
+                  ) : note.type === "pending_reminder" ? (
+                    <Clock size={20} className="text-warning" />
+                  ) : isDanger ? (
                     <AlertOctagon size={20} className="text-danger" />
                   ) : isWarning ? (
                     <AlertTriangle size={20} className="text-warning" />
@@ -91,6 +96,20 @@ export default function NotificationsPage() {
                     <span className="note-time">{note.created_at}</span>
                   </div>
                   <p>{note.message}</p>
+                  {note.action_url && onOpenAction && (
+                    <button
+                      type="button"
+                      className="note-action-link-btn"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        if (!note.is_read) handleMarkRead(note.id);
+                        onOpenAction(note.action_url);
+                      }}
+                    >
+                      <span>{isPendingType ? "Update & Confirm Expense" : "Open Group"}</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  )}
                 </div>
 
                 {!note.is_read && <span className="unread-dot" title="Unread notification" />}

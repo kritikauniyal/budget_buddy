@@ -172,6 +172,8 @@ class GroupOut(BaseModel):
     my_role: str
     total_expense: float
     my_balance: float
+    pending_count: int = 0
+    overdue_count: int = 0
     created_invitations: Optional[List[Dict[str, Any]]] = None
 
 class GroupExpenseSplitCreate(BaseModel):
@@ -181,7 +183,8 @@ class GroupExpenseSplitCreate(BaseModel):
 
 class GroupExpenseCreate(BaseModel):
     title: str
-    amount: Decimal
+    amount: Optional[Decimal] = None
+    is_pending_amount: bool = False
     category_id: Optional[int] = None
     category_name: Optional[str] = None
     paid_by: Optional[int] = None  # None -> current user
@@ -192,6 +195,20 @@ class GroupExpenseCreate(BaseModel):
     receipt_url: Optional[str] = None
     participant_ids: Optional[List[int]] = None  # for equal split
     splits: Optional[List[GroupExpenseSplitCreate]] = None  # for custom split
+
+class GroupExpenseConfirmRequest(BaseModel):
+    amount: Decimal
+    title: Optional[str] = None
+    category_id: Optional[int] = None
+    category_name: Optional[str] = None
+    paid_by: Optional[int] = None
+    split_type: Optional[str] = "equal"
+    expense_date: Optional[str] = None
+    payment_method: Optional[str] = None
+    description: Optional[str] = None
+    receipt_url: Optional[str] = None
+    participant_ids: Optional[List[int]] = None
+    splits: Optional[List[GroupExpenseSplitCreate]] = None
 
 class GroupExpenseSplitOut(BaseModel):
     id: int
@@ -205,19 +222,50 @@ class GroupExpenseOut(BaseModel):
     id: int
     group_id: int
     title: str
-    amount: float
+    amount: Optional[float] = None
+    status: str = "confirmed"  # pending_amount, confirmed, cancelled
     paid_by: int
     payer_name: str
+    reported_by: Optional[int] = None
+    reporter_name: Optional[str] = None
+    reported_at: Optional[str] = None
+    confirmed_by: Optional[int] = None
+    confirmer_name: Optional[str] = None
+    confirmed_at: Optional[str] = None
+    cancelled_by: Optional[int] = None
+    cancelled_at: Optional[str] = None
     category_id: Optional[int] = None
     category_name: str
     category_icon: str
     split_type: str
     expense_date: str
+    expense_date_iso: Optional[str] = None
     payment_method: str
     description: Optional[str] = None
     receipt_url: Optional[str] = None
     splits: List[GroupExpenseSplitOut]
+    participant_ids: List[int] = []
+    is_overdue: bool = False
+    hours_pending: float = 0.0
+    reminder_stage_sent: int = 0
     created_at: str
+
+class PendingExpenseReminderOut(BaseModel):
+    id: int
+    reminder_stage: int
+    recipient_user_id: int
+    recipient_name: str
+    status: str
+    scheduled_for: str
+    sent_at: Optional[str] = None
+    cancelled_at: Optional[str] = None
+    message: Optional[str] = None
+
+class PendingExpensesSummaryOut(BaseModel):
+    total_pending: int
+    overdue_count: int
+    awaiting_confirmation_count: int
+    groups_with_pending: List[Dict[str, Any]]
 
 class GroupSettlementCreate(BaseModel):
     payer_id: int
@@ -275,6 +323,8 @@ class GroupDashboardResponse(BaseModel):
     my_total_share: float
     my_net_balance: float
     pending_inbox_count: int
+    pending_expenses_count: int = 0
+    overdue_expenses_count: int = 0
     category_breakdown: List[Dict[str, Any]]
     member_summaries: List[Dict[str, Any]]
     recent_expenses: List[Dict[str, Any]]

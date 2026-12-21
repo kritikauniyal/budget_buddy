@@ -6988,6 +6988,333 @@ body.dark-mode .auth-notice.success {
   }
 }
 
+/* ========================================================================= */
+/* PENDING EXPENSES, AMOUNT CONFIRMATION & REMINDER UI                       */
+/* ========================================================================= */
+
+.pending-amount-toggle-box {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.pending-toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #92400e;
+  cursor: pointer;
+}
+
+.pending-toggle-label input {
+  width: 16px;
+  height: 16px;
+  accent-color: #d97706;
+}
+
+.pending-toggle-hint {
+  margin: 6px 0 0 24px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #78350f;
+}
+
+.pending-inbox-section {
+  border: 1.5px solid #fde68a;
+  background: #fffdf5;
+}
+
+.pending-section-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #fef3c7;
+  color: #d97706;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.pending-overdue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.pending-expense-card {
+  border: 1px solid #fde68a;
+  border-radius: 14px;
+  padding: 14px;
+  background: #ffffff;
+}
+
+.pending-expense-card.overdue {
+  border-color: #fca5a5;
+  background: #fffafa;
+}
+
+.pending-expense-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pending-expense-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pending-cat-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #fef3c7;
+  color: #b45309;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.pending-exp-title {
+  font-size: 0.96rem;
+  color: var(--text-main);
+}
+
+.pending-status-chip {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.pending-status-chip.overdue {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.pending-reminder-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.pending-exp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 5px;
+  font-size: 0.79rem;
+  color: var(--text-muted);
+}
+
+.pending-expense-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pending-amount-placeholder {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+.pending-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pending-confirm-btn {
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  border-radius: 9px;
+}
+
+.pending-cancel-btn {
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  border-radius: 9px;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.topbar-pending-pill {
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.group-tab-pending-pill {
+  margin-left: 6px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.dash-pending-summary-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  margin-bottom: 12px;
+  cursor: pointer;
+}
+
+.dash-pending-summary-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dash-pending-summary-left strong {
+  font-size: 0.84rem;
+  color: #92400e;
+}
+
+.dash-pending-summary-left span {
+  font-size: 0.75rem;
+  color: #b45309;
+}
+
+.dash-pending-action-chip {
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.note-action-link-btn {
+  margin-top: 8px;
+  border: none;
+  background: #eef2ff;
+  color: #4f46e5;
+  padding: 5px 11px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+@media (max-width: 600px) {
+  .pending-expense-right {
+    align-items: flex-start;
+    width: 100%;
+  }
+}
+
+body.dark-mode .pending-amount-toggle-box,
+body.dark-mode .pending-inbox-section,
+body.dark-mode .dash-pending-summary-strip {
+  background: rgba(245, 158, 11, 0.1) !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+body.dark-mode .pending-toggle-label,
+body.dark-mode .pending-toggle-hint,
+body.dark-mode .dash-pending-summary-left strong,
+body.dark-mode .dash-pending-summary-left span {
+  color: #fde68a !important;
+}
+
+body.dark-mode .pending-expense-card {
+  background: #131c31 !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+body.dark-mode .pending-expense-card.overdue {
+  border-color: rgba(239, 68, 68, 0.5) !important;
+}
+
+body.dark-mode .note-action-link-btn {
+  background: rgba(79, 70, 229, 0.22);
+  color: #c7d2fe;
+}
+
+/* Modal Input Prefix & Left Icon Alignment */
+.input-with-prefix {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.input-prefix {
+  position: absolute;
+  left: 12px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.form-input.prefix-padding,
+.split-num-input.prefix-padding {
+  padding-left: 28px !important;
+}
+
+.input-icon-left {
+  position: absolute;
+  left: 12px;
+  color: var(--text-muted);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.form-input.icon-padding-left {
+  padding-left: 36px !important;
+}
+
+
+
 
 
 

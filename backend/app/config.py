@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://localhost:5173")
     GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID", "")
+    PENDING_REMINDER_1_HOURS: float = float(os.getenv("PENDING_REMINDER_1_HOURS", "24"))
+    PENDING_REMINDER_2_HOURS: float = float(os.getenv("PENDING_REMINDER_2_HOURS", "48"))
+    PENDING_REMINDER_3_HOURS: float = float(os.getenv("PENDING_REMINDER_3_HOURS", "72"))
+    PENDING_REMINDER_POLL_SECONDS: int = int(os.getenv("PENDING_REMINDER_POLL_SECONDS", "60"))
 
     class Config:
         env_file = [

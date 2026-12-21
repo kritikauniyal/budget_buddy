@@ -10,6 +10,7 @@ from app.models.models import (
     GroupInbox,
     GroupExpense,
     GroupExpenseSplit,
+    GroupExpenseReminder,
     Expense,
     ExpenseCategory,
     User,
@@ -44,22 +45,34 @@ class GroupInboxItemOut(BaseModel):
     group_name: str = "General Group"
     group_type: str = "Group"
     title: str
-    amount: float
+    amount: Optional[float] = None
     category_id: Optional[int]
     category_name: str
     category_icon: str
     payment_method: str
     description: Optional[str]
-    status: str  # "unsettled" | "settled" | "pending" | "approved" | "rejected"
+    status: str  # "pending_amount" | "unsettled" | "settled" | "cancelled" | "pending" | "approved" | "rejected"
     payment_status: str = "Unsettled"
     rejection_reason: Optional[str] = None
     paid_by: Optional[int] = None
     payer_name: str = "Member"
+    reported_by: Optional[int] = None
+    reporter_name: Optional[str] = None
+    reported_at: Optional[str] = None
+    confirmed_by: Optional[int] = None
+    confirmer_name: Optional[str] = None
+    confirmed_at: Optional[str] = None
     submitted_by: str
     expense_date: str
+    expense_date_iso: Optional[str] = None
     split_type: str = "equal"
     receipt_url: Optional[str] = None
     splits: List[GroupExpenseSplitOut] = []
+    participant_ids: List[int] = []
+    is_overdue: bool = False
+    hours_pending: float = 0.0
+    reminder_stage_sent: int = 0
+    can_confirm: bool = False
     created_at: str
 
 
@@ -74,13 +87,12 @@ def get_group_inbox(
     Fetches all authorized shared group expenses (from group_expenses + group_expense_splits)
     and any legacy submission items (from group_inbox) for groups where the user is active.
     """
-    user_group_ids = [
-        gm.group_id
-        for gm in db.query(GroupMember.group_id).filter(
-            GroupMember.user_id == current_user.id,
-            GroupMember.status == "active",
-        ).all()
-    ]
+    user_memberships = db.query(GroupMember).filter(
+        GroupMember.user_id == current_user.id,
+        GroupMember.status == "active",
+    ).all()
+    user_group_ids = [gm.group_id for gm in user_memberships]
+    user_role_map = {gm.group_id: gm.role for gm in user_memberships}
 
     if not user_group_ids:
         if group_id:
@@ -118,13 +130,16 @@ def get_group_inbox(
 
     combined: List[tuple] = []
 
-    # 1. Fetch ALL shared expenses from group_expenses (never filtered by paid_by)
-    group_expenses = (
-        db.query(GroupExpense)
-        .filter(GroupExpense.group_id.in_(target_group_ids))
-        .order_by(GroupExpense.expense_date.desc(), GroupExpense.id.desc())
-        .all()
-    )
+    # 1. Fetch ALL shared group_expenses (pending_amount, confirmed, and optionally cancelled)
+    from app.routers.groups import _pending_meta, _parse_participant_ids
+
+    ge_query = db.query(GroupExpense).filter(GroupExpense.group_id.in_(target_group_ids))
+    if status_filter and status_filter.lower().strip() == "cancelled":
+        ge_query = ge_query.filter(GroupExpense.status == "cancelled")
+    else:
+        ge_query = ge_query.filter(GroupExpense.status.in_(["pending_amount", "confirmed"]))
+
+    group_expenses = ge_query.order_by(GroupExpense.expense_date.desc(), GroupExpense.id.desc()).all()
 
     if group_expenses:
         exp_ids = [ge.id for ge in group_expenses]
@@ -133,6 +148,19 @@ def get_group_inbox(
             .filter(GroupExpenseSplit.group_expense_id.in_(exp_ids))
             .all()
         )
+        sent_rems = (
+            db.query(GroupExpenseReminder)
+            .filter(
+                GroupExpenseReminder.group_expense_id.in_(exp_ids),
+                GroupExpenseReminder.status == "sent",
+            )
+            .all()
+        )
+        max_rem_map = {}
+        for r in sent_rems:
+            if r.reminder_stage > max_rem_map.get(r.group_expense_id, 0):
+                max_rem_map[r.group_expense_id] = r.reminder_stage
+
         splits_by_exp = {}
         for s in all_splits:
             u = user_map.get(s.user_id)
@@ -151,30 +179,45 @@ def get_group_inbox(
             grp = group_map.get(ge.group_id)
             cat = cat_map.get(ge.category_id)
             payer = user_map.get(ge.paid_by)
+            reporter_id = ge.reported_by or ge.paid_by
+            reporter = user_map.get(reporter_id)
+            confirmer = user_map.get(ge.confirmed_by) if ge.confirmed_by else None
             exp_splits = splits_by_exp.get(ge.id, [])
+            raw_status = ge.status or "confirmed"
 
-            non_payer_splits = [sp for sp in exp_splits if sp.user_id != ge.paid_by]
-            is_exp_settled = (
-                bool(exp_splits) and all(sp.is_settled for sp in exp_splits)
-            ) or (
-                bool(non_payer_splits) and all(sp.is_settled for sp in non_payer_splits)
-            ) or bool(group_all_settled_map.get(ge.group_id, False))
-
-            exp_status = "settled" if is_exp_settled else "unsettled"
-            pay_label = "Settled" if is_exp_settled else "Unsettled"
+            if raw_status == "pending_amount":
+                exp_status = "pending_amount"
+                pay_label = "Pending Amount"
+            elif raw_status == "cancelled":
+                exp_status = "cancelled"
+                pay_label = "Cancelled"
+            else:
+                non_payer_splits = [sp for sp in exp_splits if sp.user_id != ge.paid_by]
+                is_exp_settled = (
+                    bool(exp_splits) and all(sp.is_settled for sp in exp_splits)
+                ) or (
+                    bool(non_payer_splits) and all(sp.is_settled for sp in non_payer_splits)
+                ) or bool(group_all_settled_map.get(ge.group_id, False))
+                exp_status = "settled" if is_exp_settled else "unsettled"
+                pay_label = "Settled" if is_exp_settled else "Unsettled"
 
             if status_filter:
                 nf = status_filter.lower().strip()
+                if nf == "pending_amount" and exp_status != "pending_amount":
+                    continue
                 if nf in ("pending", "rejected"):
                     continue
                 if nf == "settled" and exp_status != "settled":
                     continue
                 if nf == "unsettled" and exp_status != "unsettled":
                     continue
-                if nf == "approved":
-                    # Group expenses are live/shared expenses; include if filtering 'approved'
-                    pass
 
+            is_ov, hrs_pending = _pending_meta(ge)
+            can_confirm = (
+                raw_status == "pending_amount"
+                and (current_user.id == reporter_id or user_role_map.get(ge.group_id) == "admin")
+            )
+            rep_ts = ge.reported_at or ge.created_at
             sort_dt = (
                 datetime.datetime.combine(ge.expense_date, datetime.time.min)
                 if ge.expense_date
@@ -192,7 +235,7 @@ def get_group_inbox(
                         group_name=grp.name if grp else "Group",
                         group_type=grp.group_type if grp else "Friends",
                         title=ge.title,
-                        amount=float(ge.amount),
+                        amount=float(ge.amount) if ge.amount is not None else None,
                         category_id=ge.category_id,
                         category_name=cat.name if cat else "General",
                         category_icon=cat.icon if cat else "tag",
@@ -203,13 +246,25 @@ def get_group_inbox(
                         rejection_reason=None,
                         paid_by=ge.paid_by,
                         payer_name=payer.full_name if payer else "Member",
-                        submitted_by=payer.full_name if payer else "Member",
+                        reported_by=reporter_id,
+                        reporter_name=reporter.full_name if reporter else "Member",
+                        reported_at=rep_ts.strftime("%b %d, %Y - %I:%M %p") if rep_ts else None,
+                        confirmed_by=ge.confirmed_by,
+                        confirmer_name=confirmer.full_name if confirmer else None,
+                        confirmed_at=ge.confirmed_at.strftime("%b %d, %Y - %I:%M %p") if ge.confirmed_at else None,
+                        submitted_by=reporter.full_name if reporter else "Member",
                         expense_date=ge.expense_date.strftime("%b %d, %Y")
                         if ge.expense_date
                         else ge.created_at.strftime("%b %d, %Y"),
+                        expense_date_iso=ge.expense_date.strftime("%Y-%m-%d") if ge.expense_date else "",
                         split_type=ge.split_type or "equal",
                         receipt_url=ge.receipt_url,
                         splits=exp_splits,
+                        participant_ids=_parse_participant_ids(ge),
+                        is_overdue=is_ov,
+                        hours_pending=hrs_pending,
+                        reminder_stage_sent=max_rem_map.get(ge.id, 0),
+                        can_confirm=can_confirm,
                         created_at=ge.created_at.strftime("%b %d, %Y")
                         if ge.created_at
                         else "",
@@ -225,7 +280,7 @@ def get_group_inbox(
     )
     if status_filter and status_filter.lower().strip() in ("pending", "approved", "rejected"):
         inbox_query = inbox_query.filter(GroupInbox.status == status_filter.lower().strip())
-    elif status_filter and status_filter.lower().strip() in ("settled", "unsettled"):
+    elif status_filter and status_filter.lower().strip() in ("settled", "unsettled", "pending_amount", "cancelled"):
         inbox_query = inbox_query.filter(GroupInbox.id == -1)
 
     for item in inbox_query.all():

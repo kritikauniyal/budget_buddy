@@ -34,6 +34,7 @@ export default function Topbar({
   onLogout,
   onNavigate,
   onQuickAdd,
+  pendingCount = 0,
   inGroupDetail = false
 }) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -184,6 +185,9 @@ export default function Topbar({
             >
               <IconComp size={15} strokeWidth={isActive ? 2.3 : 1.9} />
               <span>{item.label}</span>
+              {item.id === "Group Inbox" && pendingCount > 0 && (
+                <span className="topbar-pending-pill">{pendingCount}</span>
+              )}
             </button>
           );
         })}

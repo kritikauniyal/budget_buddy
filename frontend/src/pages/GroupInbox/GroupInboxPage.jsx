@@ -9,10 +9,13 @@ import {
   FileText,
   RefreshCw,
   Receipt,
-  ExternalLink
+  ExternalLink,
+  Clock,
+  AlertTriangle,
+  Ban
 } from "lucide-react";
 import api from "../../services/api";
-import { confirmAction, showError, showSuccess } from "../../utils/swal";
+import { confirmAction, confirmDelete, showError, showSuccess } from "../../utils/swal";
 import { CategoryIcon, GroupTypeIcon } from "../../utils/icons";
 import PageSkeleton from "../../components/common/LoadingSkeleton";
 import AddGroupExpenseModal from "../Groups/AddGroupExpenseModal";
@@ -20,14 +23,16 @@ import AddGroupExpenseModal from "../Groups/AddGroupExpenseModal";
 export default function GroupInboxPage({ currentUser, onOpenGroup }) {
   const [items, setItems] = useState([]);
   const [groups, setGroups] = useState([]);
+  const [pendingSummary, setPendingSummary] = useState({ total_pending: 0, overdue_count: 0, awaiting_confirmation_count: 0 });
   const [selectedGroupId, setSelectedGroupId] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
-  // Add real group expense modal state
+  // Add / Confirm real group expense modal state
   const [showAddModal, setShowAddModal] = useState(false);
+  const [confirmingItem, setConfirmingItem] = useState(null);
   const [modalGroupId, setModalGroupId] = useState(null);
   const [modalMembers, setModalMembers] = useState([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
@@ -57,13 +62,17 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
       setError("");
       try {
         const gid = selectedGroupId ? parseInt(selectedGroupId, 10) : null;
-        const [data, grpData] = await Promise.all([
+        const [data, grpData, pendData] = await Promise.all([
           api.getGroupInbox(statusFilter, gid),
           api.getGroups().catch(() => null),
+          api.getPendingExpensesSummary().catch(() => null),
         ]);
         setItems(Array.isArray(data) ? data : []);
         if (Array.isArray(grpData)) {
           setGroups(grpData);
+        }
+        if (pendData) {
+          setPendingSummary(pendData);
         }
       } catch (err) {
         setError(err.message || "Could not load Group Inbox expenses.");
@@ -104,6 +113,7 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
     setLoadingMembers(true);
     try {
       const mems = await api.getGroupMembers(grpId);
+      setConfirmingItem(null);
       setModalGroupId(grpId);
       setModalMembers(mems || []);
       setShowAddModal(true);
@@ -111,6 +121,38 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
       showError("Could not load group members", err.message);
     } finally {
       setLoadingMembers(false);
+    }
+  };
+
+  const handleOpenConfirmPending = async (item) => {
+    if (!item?.group_id) return;
+    setLoadingMembers(true);
+    try {
+      const mems = await api.getGroupMembers(item.group_id);
+      setConfirmingItem(item);
+      setModalGroupId(item.group_id);
+      setModalMembers(mems || []);
+      setShowAddModal(true);
+    } catch (err) {
+      showError("Could not load group members", err.message);
+    } finally {
+      setLoadingMembers(false);
+    }
+  };
+
+  const handleCancelPending = async (item) => {
+    const ok = await confirmDelete({
+      title: `Cancel "${item.title}"?`,
+      text: "This pending expense will be cancelled and all reminders will stop. Group balances will not be affected.",
+      confirmButtonText: "Yes, Cancel Expense",
+    });
+    if (!ok) return;
+    try {
+      await api.cancelPendingGroupExpense(item.group_id, item.expense_id || item.id);
+      showSuccess("Pending expense cancelled", "Scheduled reminders have been stopped.");
+      await loadInbox();
+    } catch (err) {
+      showError("Could not cancel expense", err.message);
     }
   };
 
@@ -163,8 +205,11 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
     }
   };
 
-  const totalAmount = items.reduce((acc, item) => acc + Number(item.amount || 0), 0);
-  const unsettledCount = items.filter((i) => i.status === "unsettled" || i.status === "pending").length;
+  const pendingItems = items.filter((i) => i.status === "pending_amount");
+  const confirmedOrLegacyItems = items.filter((i) => i.status !== "pending_amount");
+  const totalAmount = confirmedOrLegacyItems.reduce((acc, item) => acc + Number(item.amount || 0), 0);
+  const unsettledCount = confirmedOrLegacyItems.filter((i) => i.status === "unsettled" || i.status === "pending").length;
+  const overduePendingCount = pendingItems.filter((i) => i.is_overdue).length;
 
   const getUserPosition = (item) => {
     if (!currentUser || !item.splits || item.splits.length === 0) return null;
@@ -248,24 +293,7 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
       <div className="stats-grid" style={{ marginBottom: "20px" }}>
         <div className="stat-card">
           <div className="stat-top">
-            <span>Shared Expenses</span>
-            <div className="stat-icon indigo">
-              <Receipt size={19} />
-            </div>
-          </div>
-          <h2 className="tabular-nums">{items.length}</h2>
-          <div className="stat-footer">
-            <span className="positive-change">
-              {selectedGroupId
-                ? groups.find((g) => String(g.id) === String(selectedGroupId))?.name || "Selected Group"
-                : `${groups.length} Active Group${groups.length === 1 ? "" : "s"}`}
-            </span>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-top">
-            <span>Total Group Spend</span>
+            <span>Confirmed Group Spend</span>
             <div className="stat-icon teal">
               <Users size={19} />
             </div>
@@ -274,7 +302,24 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
             ₹{totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
           </h2>
           <div className="stat-footer">
-            <span>{unsettledCount} Unsettled</span>
+            <span>{confirmedOrLegacyItems.length} Confirmed • {unsettledCount} Unsettled</span>
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-top">
+            <span>Pending Expenses</span>
+            <div className="stat-icon amber">
+              <Clock size={19} />
+            </div>
+          </div>
+          <h2 className="tabular-nums">{pendingSummary.total_pending ?? pendingItems.length}</h2>
+          <div className="stat-footer">
+            <span className={(pendingSummary.overdue_count ?? overduePendingCount) > 0 ? "negative-change" : "positive-change"}>
+              {(pendingSummary.overdue_count ?? overduePendingCount) > 0
+                ? `${pendingSummary.overdue_count ?? overduePendingCount} Overdue (72h+)`
+                : `${pendingSummary.awaiting_confirmation_count ?? pendingItems.filter((p) => p.can_confirm).length} Awaiting Confirmation`}
+            </span>
           </div>
         </div>
       </div>
@@ -293,6 +338,7 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
         <div className="filter-tabs" style={{ display: "flex", gap: "8px", flexWrap: "wrap", margin: 0 }}>
           {[
             { label: "All Expenses", value: "" },
+            { label: `Pending Amount${pendingItems.length > 0 ? ` (${pendingItems.length})` : ""}`, value: "pending_amount" },
             { label: "Unsettled", value: "unsettled" },
             { label: "Settled", value: "settled" },
           ].map((tab) => (
@@ -327,17 +373,120 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
         )}
       </div>
 
+      {/* DEDICATED PENDING EXPENSES SECTION */}
+      {pendingItems.length > 0 && (
+        <section className="panel pending-inbox-section" style={{ marginBottom: "18px" }}>
+          <div className="panel-heading" style={{ marginBottom: "12px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <div className="pending-section-icon">
+                <Clock size={18} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: "8px" }}>
+                  Pending Amount Confirmation ({pendingItems.length})
+                  {overduePendingCount > 0 && (
+                    <span className="pending-overdue-pill">
+                      <AlertTriangle size={12} /> {overduePendingCount} Overdue
+                    </span>
+                  )}
+                </h3>
+                <p style={{ margin: "2px 0 0" }}>
+                  These expenses do not affect group balances or reports until exact amounts are confirmed.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            {pendingItems.map((item) => (
+              <div
+                key={`pending-${item.id}`}
+                className={`pending-expense-card ${item.is_overdue ? "overdue" : ""}`}
+              >
+                <div className="pending-expense-main">
+                  <div className="pending-expense-left">
+                    <div className="pending-cat-badge">
+                      <CategoryIcon name={item.category_name || item.title} size={18} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <strong className="pending-exp-title">{item.title}</strong>
+                        <button
+                          type="button"
+                          className="group-badge"
+                          onClick={() => item.group_id && onOpenGroup && onOpenGroup(item.group_id)}
+                        >
+                          <GroupTypeIcon type={item.group_type} size={13} />
+                          <span>{item.group_name}</span>
+                        </button>
+                        <span className={`pending-status-chip ${item.is_overdue ? "overdue" : ""}`}>
+                          {item.is_overdue ? "Overdue (72h+)" : "Pending Amount"}
+                        </span>
+                        {item.reminder_stage_sent > 0 && (
+                          <span className="pending-reminder-tag">
+                            Reminder {Math.min(item.reminder_stage_sent, 3)}/3 Sent
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="pending-exp-meta">
+                        <span>Reported by <strong>{item.reporter_name || item.submitted_by}</strong></span>
+                        <span>•</span>
+                        <span>{item.payment_method}</span>
+                        <span>•</span>
+                        <span>Expense Date: {item.expense_date}</span>
+                        {item.reported_at && (
+                          <>
+                            <span>•</span>
+                            <span>Reported: {item.reported_at}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pending-expense-right">
+                    <div className="pending-amount-placeholder">Amount Pending</div>
+                    {item.can_confirm && (
+                      <div className="pending-actions-row">
+                        <button
+                          type="button"
+                          className="primary-button pending-confirm-btn"
+                          onClick={() => handleOpenConfirmPending(item)}
+                        >
+                          <Check size={14} />
+                          <span>Confirm Amount</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="outline-button pending-cancel-btn"
+                          onClick={() => handleCancelPending(item)}
+                          title="Cancel Pending Expense"
+                        >
+                          <Ban size={14} />
+                          <span>Cancel</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="panel">
-        {items.length === 0 ? (
+        {confirmedOrLegacyItems.length === 0 ? (
           <div className="empty-tx-mobile" style={{ padding: "36px 16px" }}>
             <div className="empty-tx-icon">
               <Inbox size={26} />
             </div>
-            <h5>No group expenses found</h5>
+            <h5>{pendingItems.length > 0 && statusFilter === "pending_amount" ? "Viewing pending expenses above" : "No confirmed group expenses found"}</h5>
             <p>
               {selectedGroupId
-                ? "No expenses have been recorded in this group yet."
-                : "Expenses added inside any of your groups will appear here automatically."}
+                ? "No confirmed expenses have been recorded in this group yet."
+                : "Confirmed shared expenses added inside your groups will appear here automatically."}
             </p>
             {groups.length > 0 && (
               <button
@@ -351,7 +500,7 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            {items.map((item) => {
+            {confirmedOrLegacyItems.map((item) => {
               const isPayer = currentUser && item.paid_by === currentUser.id;
               const pos = getUserPosition(item);
               const isSettled = item.status === "settled" || item.status === "approved";
@@ -621,10 +770,16 @@ export default function GroupInboxPage({ currentUser, onOpenGroup }) {
             groupId={modalGroupId}
             members={modalMembers}
             currentUser={currentUser}
-            onClose={() => setShowAddModal(false)}
+            pendingExpense={confirmingItem}
+            onClose={() => {
+              setShowAddModal(false);
+              setConfirmingItem(null);
+            }}
             onExpenseAdded={async () => {
+              const wasConfirm = Boolean(confirmingItem);
+              setConfirmingItem(null);
               await loadInbox();
-              showSuccess("Group expense saved to Group Inbox!");
+              showSuccess(wasConfirm ? "Expense confirmed and balances updated!" : "Group expense saved to Group Inbox!");
             }}
           />
         </div>

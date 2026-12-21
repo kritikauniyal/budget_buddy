@@ -219,22 +219,58 @@ class GroupExpense(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
     paid_by = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    reported_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    confirmed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    cancelled_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     category_id = Column(Integer, ForeignKey("expense_categories.id", ondelete="SET NULL"), nullable=True)
     title = Column(String(150), nullable=False)
-    amount = Column(Numeric(12, 2), nullable=False)
+    amount = Column(Numeric(12, 2), nullable=True)
+    status = Column(String(20), nullable=False, default="confirmed", index=True)  # pending_amount, confirmed, cancelled
     split_type = Column(String(20), default="equal")  # equal, custom, single
     expense_date = Column(Date, default=datetime.date.today, nullable=False)
     payment_method = Column(String(50), default="UPI")  # UPI, Cash, Card, Net Banking, Other
     description = Column(Text, nullable=True)
     receipt_url = Column(String(255), nullable=True)
+    participant_ids_json = Column(Text, nullable=True)
+    reported_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=True)
+    confirmed_at = Column(DateTime, nullable=True)
+    cancelled_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
     # Relationships
     group = relationship("Group", back_populates="expenses")
     payer = relationship("User", foreign_keys=[paid_by], back_populates="group_expenses")
+    reporter = relationship("User", foreign_keys=[reported_by])
+    confirmer = relationship("User", foreign_keys=[confirmed_by])
+    canceller = relationship("User", foreign_keys=[cancelled_by])
     category = relationship("ExpenseCategory")
     splits = relationship("GroupExpenseSplit", back_populates="group_expense", cascade="all, delete-orphan")
+    reminders = relationship("GroupExpenseReminder", back_populates="group_expense", cascade="all, delete-orphan")
+
+
+class GroupExpenseReminder(Base):
+    __tablename__ = "group_expense_reminders"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    group_expense_id = Column(Integer, ForeignKey("group_expenses.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    recipient_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    reminder_stage = Column(Integer, nullable=False)  # 1 (24h), 2 (48h), 3 (72h reporter overdue), 4 (72h admin overdue)
+    reminder_key = Column(String(120), unique=True, nullable=False, index=True)
+    status = Column(String(20), nullable=False, default="scheduled", index=True)  # scheduled, sent, cancelled
+    scheduled_for = Column(DateTime, nullable=False, index=True)
+    sent_at = Column(DateTime, nullable=True)
+    cancelled_at = Column(DateTime, nullable=True)
+    notification_id = Column(Integer, ForeignKey("notifications.id", ondelete="SET NULL"), nullable=True)
+    message = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    # Relationships
+    group_expense = relationship("GroupExpense", back_populates="reminders")
+    group = relationship("Group")
+    recipient = relationship("User", foreign_keys=[recipient_user_id])
+    notification = relationship("Notification")
 
 
 class GroupExpenseSplit(Base):

@@ -13,7 +13,8 @@ class NotificationOut(BaseModel):
     id: int
     title: str
     message: str
-    type: str  # budget_warning, budget_exceeded, approval, rejection, info
+    type: str  # budget_warning, budget_exceeded, pending_reminder, pending_overdue, approval, rejection, info
+    action_url: Optional[str] = None
     is_read: bool
     created_at: str
 
@@ -73,6 +74,7 @@ def get_notifications(
             title=n.title,
             message=n.message,
             type=n.type,
+            action_url=n.action_url,
             is_read=n.is_read,
             created_at=n.created_at.strftime("%b %d, %Y - %I:%M %p")
         ) for n in notes

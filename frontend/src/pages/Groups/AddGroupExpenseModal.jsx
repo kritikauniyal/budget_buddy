@@ -13,7 +13,8 @@ import {
   UploadCloud,
   FileText,
   Image as ImageIcon,
-  Trash2
+  Trash2,
+  Clock
 } from "lucide-react";
 import api from "../../services/api";
 import { CategoryIcon } from "../../utils/icons";
@@ -38,26 +39,40 @@ export default function AddGroupExpenseModal({
   groupId,
   members = [],
   currentUser,
+  pendingExpense = null,
   onClose,
   onExpenseAdded
 }) {
-  const [title, setTitle] = useState("");
-  const [amount, setAmount] = useState("");
-  const [categoryName, setCategoryName] = useState("Food");
+  const isConfirmMode = Boolean(pendingExpense);
+  const [title, setTitle] = useState(pendingExpense?.title || "");
+  const [isPendingAmount, setIsPendingAmount] = useState(false);
+  const [amount, setAmount] = useState(
+    pendingExpense?.amount != null ? String(pendingExpense.amount) : ""
+  );
+  const [categoryName, setCategoryName] = useState(
+    pendingExpense?.category_name && pendingExpense.category_name !== "General"
+      ? pendingExpense.category_name
+      : "Food"
+  );
   const [paidBy, setPaidBy] = useState(
-    currentUser ? currentUser.id : (members[0]?.user_id || 1)
+    pendingExpense?.paid_by || (currentUser ? currentUser.id : (members[0]?.user_id || 1))
   );
-  const [paymentMethod, setPaymentMethod] = useState("UPI");
+  const [paymentMethod, setPaymentMethod] = useState(
+    pendingExpense?.payment_method || "UPI"
+  );
   const [expenseDate, setExpenseDate] = useState(
-    new Date().toISOString().split("T")[0]
+    pendingExpense?.expense_date_iso || new Date().toISOString().split("T")[0]
   );
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(pendingExpense?.description || "");
 
   // Split Type: 'equal' (DEFAULT) | 'percentage' | 'exact' | 'shares'
   const [splitType, setSplitType] = useState("equal");
-  const [selectedParticipants, setSelectedParticipants] = useState(() =>
-    members.map((m) => m.user_id)
-  );
+  const [selectedParticipants, setSelectedParticipants] = useState(() => {
+    if (pendingExpense?.participant_ids && pendingExpense.participant_ids.length > 0) {
+      return pendingExpense.participant_ids;
+    }
+    return members.map((m) => m.user_id);
+  });
 
   // Exact amounts input state (userId -> amount string)
   const [customSplits, setCustomSplits] = useState({});
@@ -79,7 +94,11 @@ export default function AddGroupExpenseModal({
   // Initialize splits when members change
   useEffect(() => {
     if (members.length > 0) {
-      setSelectedParticipants(members.map((m) => m.user_id));
+      const preselected =
+        pendingExpense?.participant_ids && pendingExpense.participant_ids.length > 0
+          ? pendingExpense.participant_ids.filter((id) => members.some((m) => m.user_id === id))
+          : members.map((m) => m.user_id);
+      setSelectedParticipants(preselected.length > 0 ? preselected : members.map((m) => m.user_id));
 
       const initC = {};
       const initP = {};
@@ -95,13 +114,15 @@ export default function AddGroupExpenseModal({
       setPercentSplits(initP);
       setShareCounts(initS);
 
-      if (currentUser && members.some((m) => m.user_id === currentUser.id)) {
+      if (pendingExpense?.paid_by && members.some((m) => m.user_id === pendingExpense.paid_by)) {
+        setPaidBy(pendingExpense.paid_by);
+      } else if (currentUser && members.some((m) => m.user_id === currentUser.id)) {
         setPaidBy(currentUser.id);
       } else if (members[0]) {
         setPaidBy(members[0].user_id);
       }
     }
-  }, [members, currentUser]);
+  }, [members, currentUser, pendingExpense]);
 
   const numAmount = parseFloat(amount) || 0;
 
@@ -176,7 +197,10 @@ export default function AddGroupExpenseModal({
       setError("Please enter an expense title.");
       return;
     }
-    if (numAmount <= 0) {
+
+    const savingPending = !isConfirmMode && isPendingAmount;
+
+    if (!savingPending && numAmount <= 0) {
       setError("Please enter a valid amount greater than ₹0.");
       return;
     }
@@ -184,7 +208,7 @@ export default function AddGroupExpenseModal({
     let payloadSplits = null;
     let participantIds = null;
 
-    if (splitType === "equal") {
+    if (savingPending || splitType === "equal") {
       participantIds = selectedParticipants;
       if (participantIds.length === 0) {
         setError("Please select at least one member to split with.");
@@ -250,7 +274,7 @@ export default function AddGroupExpenseModal({
 
     try {
       // 1. Upload receipt if attached
-      let uploadedReceiptUrl = null;
+      let uploadedReceiptUrl = pendingExpense?.receipt_url || null;
       if (receiptFile) {
         const uploadRes = await api.uploadReceipt(receiptFile);
         if (uploadRes && uploadRes.receipt_url) {
@@ -258,20 +282,38 @@ export default function AddGroupExpenseModal({
         }
       }
 
-      // 2. Submit group expense
-      await api.addGroupExpense(groupId, {
-        title: title.trim(),
-        amount: numAmount,
-        category_name: categoryName,
-        paid_by: paidBy,
-        split_type: splitType === "equal" ? "equal" : "custom",
-        expense_date: expenseDate,
-        payment_method: paymentMethod,
-        description: description.trim() || null,
-        receipt_url: uploadedReceiptUrl,
-        participant_ids: participantIds,
-        splits: payloadSplits,
-      });
+      // 2. Submit or confirm group expense
+      if (isConfirmMode) {
+        const targetExpenseId = pendingExpense.expense_id || pendingExpense.id;
+        await api.confirmGroupExpense(groupId, targetExpenseId, {
+          title: title.trim(),
+          amount: numAmount,
+          category_name: categoryName,
+          paid_by: paidBy,
+          split_type: splitType === "equal" ? "equal" : "custom",
+          expense_date: expenseDate,
+          payment_method: paymentMethod,
+          description: description.trim() || null,
+          receipt_url: uploadedReceiptUrl,
+          participant_ids: participantIds,
+          splits: payloadSplits,
+        });
+      } else {
+        await api.addGroupExpense(groupId, {
+          title: title.trim(),
+          amount: savingPending ? null : numAmount,
+          is_pending_amount: savingPending,
+          category_name: categoryName,
+          paid_by: paidBy,
+          split_type: savingPending ? "equal" : (splitType === "equal" ? "equal" : "custom"),
+          expense_date: expenseDate,
+          payment_method: paymentMethod,
+          description: description.trim() || null,
+          receipt_url: uploadedReceiptUrl,
+          participant_ids: participantIds,
+          splits: payloadSplits,
+        });
+      }
 
       if (onExpenseAdded) {
         onExpenseAdded();
@@ -284,10 +326,12 @@ export default function AddGroupExpenseModal({
     }
   };
 
+  const getMemberName = (m) => m?.full_name || m?.user_name || "Member";
+
   const getUserInitials = (name = "") => {
-    const parts = name.trim().split(" ");
+    const parts = (name || "").trim().split(/\s+/).filter(Boolean);
     if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-    return name.slice(0, 2).toUpperCase() || "MB";
+    return (name || "").slice(0, 2).toUpperCase() || "MB";
   };
 
   return (
@@ -303,16 +347,21 @@ export default function AddGroupExpenseModal({
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <div
               className="modal-icon-badge"
-              style={{ background: "#eff6ff", color: "#3b82f6" }}
+              style={{
+                background: isConfirmMode ? "#FEF3C7" : "#eff6ff",
+                color: isConfirmMode ? "#D97706" : "#3b82f6",
+              }}
             >
-              <Receipt size={22} />
+              {isConfirmMode ? <Clock size={22} /> : <Receipt size={22} />}
             </div>
             <div>
               <h3 style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700 }}>
-                Add Group Expense
+                {isConfirmMode ? "Confirm Pending Expense" : "Add Group Expense"}
               </h3>
               <p style={{ margin: 0, fontSize: "0.82rem", color: "#64748b" }}>
-                Split fairly among members with automatic balances
+                {isConfirmMode
+                  ? `Reported by ${pendingExpense?.reporter_name || "Member"} • Enter actual amount to update balances`
+                  : "Split fairly among members with automatic balances"}
               </p>
             </div>
           </div>
@@ -349,7 +398,9 @@ export default function AddGroupExpenseModal({
               />
             </div>
             <div className="form-group" style={{ flex: 1.3 }}>
-              <label>Amount (₹) *</label>
+              <label>
+                Amount (₹) {!isConfirmMode && isPendingAmount ? "(Pending)" : "*"}
+              </label>
               <div className="input-with-prefix">
                 <span className="input-prefix">₹</span>
                 <input
@@ -357,14 +408,42 @@ export default function AddGroupExpenseModal({
                   step="any"
                   min="0.01"
                   className="form-input prefix-padding"
-                  placeholder="0.00"
-                  value={amount}
+                  placeholder={!isConfirmMode && isPendingAmount ? "Amount pending" : "0.00"}
+                  value={!isConfirmMode && isPendingAmount ? "" : amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  required
+                  disabled={!isConfirmMode && isPendingAmount}
+                  required={isConfirmMode || !isPendingAmount}
                 />
               </div>
             </div>
           </div>
+
+          {!isConfirmMode && (
+            <div className="pending-amount-toggle-box">
+              <label className="pending-toggle-label">
+                <input
+                  type="checkbox"
+                  checked={isPendingAmount}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsPendingAmount(checked);
+                    if (checked) {
+                      setSplitType("equal");
+                      if (paymentMethod === "UPI") {
+                        setPaymentMethod("Cash");
+                      }
+                    }
+                  }}
+                />
+                <span>I don&apos;t remember the exact amount.</span>
+              </label>
+              {isPendingAmount && (
+                <p className="pending-toggle-hint">
+                  Saved as <strong>Pending Confirmation</strong>. Group balances remain unchanged until confirmed. Automatic reminders are scheduled at 24h, 48h, and 72h.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* 2. Category Selection */}
           <div className="form-group">
@@ -399,7 +478,7 @@ export default function AddGroupExpenseModal({
               >
                 {members.map((m) => (
                   <option key={m.user_id} value={m.user_id}>
-                    {m.user_name} {currentUser?.id === m.user_id ? "(You)" : ""}
+                    {getMemberName(m)} {currentUser?.id === m.user_id ? "(You)" : ""}
                   </option>
                 ))}
               </select>
@@ -420,68 +499,72 @@ export default function AddGroupExpenseModal({
           </div>
 
           {/* 4. Split Type Selector */}
-          <div className="form-group">
-            <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>Split Type</span>
-              <span style={{ fontSize: "0.78rem", color: "#64748b", fontWeight: 500 }}>
-                {splitType === "equal" && "Default • Equal for all"}
-                {splitType === "percentage" && "Custom % per member"}
-                {splitType === "exact" && "Enter exact ₹ amounts"}
-                {splitType === "shares" && "Split by ratio/shares"}
-              </span>
-            </label>
-            <div className="split-type-pill-selector">
-              <button
-                type="button"
-                className={`split-pill ${splitType === "equal" ? "active" : ""}`}
-                onClick={() => setSplitType("equal")}
-              >
-                <DollarSign size={15} />
-                <span>Equal Split</span>
-              </button>
-              <button
-                type="button"
-                className={`split-pill ${splitType === "percentage" ? "active" : ""}`}
-                onClick={() => setSplitType("percentage")}
-              >
-                <Percent size={15} />
-                <span>Percentage</span>
-              </button>
-              <button
-                type="button"
-                className={`split-pill ${splitType === "exact" ? "active" : ""}`}
-                onClick={() => setSplitType("exact")}
-              >
-                <Hash size={15} />
-                <span>Exact ₹</span>
-              </button>
-              <button
-                type="button"
-                className={`split-pill ${splitType === "shares" ? "active" : ""}`}
-                onClick={() => setSplitType("shares")}
-              >
-                <Users size={15} />
-                <span>Shares</span>
-              </button>
+          {(!isPendingAmount || isConfirmMode) && (
+            <div className="form-group">
+              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span>Split Type</span>
+                <span style={{ fontSize: "0.78rem", color: "#64748b", fontWeight: 500 }}>
+                  {splitType === "equal" && "Default • Equal for all"}
+                  {splitType === "percentage" && "Custom % per member"}
+                  {splitType === "exact" && "Enter exact ₹ amounts"}
+                  {splitType === "shares" && "Split by ratio/shares"}
+                </span>
+              </label>
+              <div className="split-type-pill-selector">
+                <button
+                  type="button"
+                  className={`split-pill ${splitType === "equal" ? "active" : ""}`}
+                  onClick={() => setSplitType("equal")}
+                >
+                  <DollarSign size={15} />
+                  <span>Equal Split</span>
+                </button>
+                <button
+                  type="button"
+                  className={`split-pill ${splitType === "percentage" ? "active" : ""}`}
+                  onClick={() => setSplitType("percentage")}
+                >
+                  <Percent size={15} />
+                  <span>Percentage</span>
+                </button>
+                <button
+                  type="button"
+                  className={`split-pill ${splitType === "exact" ? "active" : ""}`}
+                  onClick={() => setSplitType("exact")}
+                >
+                  <Hash size={15} />
+                  <span>Exact ₹</span>
+                </button>
+                <button
+                  type="button"
+                  className={`split-pill ${splitType === "shares" ? "active" : ""}`}
+                  onClick={() => setSplitType("shares")}
+                >
+                  <Users size={15} />
+                  <span>Shares</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* 5. Progressive Disclosure: Split Details Engine */}
           <div className="split-config-container">
-            {/* EQUAL SPLIT (DEFAULT) */}
-            {splitType === "equal" && (
+            {/* EQUAL SPLIT (DEFAULT OR PENDING SELECTION) */}
+            {(splitType === "equal" || (!isConfirmMode && isPendingAmount)) && (
               <div>
-                <div className="equal-split-summary-badge">
-                  <div className="equal-badge-icon">
-                    <Check size={18} />
+                {!(!isConfirmMode && isPendingAmount) && (
+                  <div className="equal-split-summary-badge">
+                    <div className="equal-badge-icon">
+                      <Check size={18} />
+                    </div>
+                    <div className="equal-badge-text">
+                      <strong>₹{equalSharePerPerson} per person</strong>
+                      <span>
+                        Divided equally between {activeCount} member{activeCount !== 1 ? "s" : ""}
+                      </span>
+                    </div>
                   </div>
-                  <div className="equal-badge-text">
-                    <strong>₹{equalSharePerPerson} per person</strong>
-                    <span>
-                      Divided equally between {activeCount} member{activeCount !== 1 ? "s" : ""}
-                    </span>
-                  </div>
-                </div>
+                )}
 
                 <div style={{ marginTop: "12px" }}>
                   <span style={{ fontSize: "0.82rem", fontWeight: 600, color: "#475569" }}>
@@ -490,6 +573,7 @@ export default function AddGroupExpenseModal({
                   <div className="member-checkbox-grid" style={{ marginTop: "8px" }}>
                     {members.map((m) => {
                       const isChecked = selectedParticipants.includes(m.user_id);
+                      const mName = getMemberName(m);
                       return (
                         <div
                           key={m.user_id}
@@ -497,10 +581,10 @@ export default function AddGroupExpenseModal({
                           onClick={() => toggleParticipant(m.user_id)}
                         >
                           <div className="member-avatar-circle">
-                            {getUserInitials(m.user_name)}
+                            {getUserInitials(mName)}
                           </div>
                           <div className="member-select-name">
-                            {m.user_name}
+                            {mName}
                             {currentUser?.id === m.user_id ? " (You)" : ""}
                           </div>
                           <div className={`custom-checkbox ${isChecked ? "checked" : ""}`}>
@@ -549,10 +633,10 @@ export default function AddGroupExpenseModal({
                       <div key={m.user_id} className="member-split-input-row">
                         <div className="member-row-info">
                           <div className="member-avatar-circle">
-                            {getUserInitials(m.user_name)}
+                            {getUserInitials(getMemberName(m))}
                           </div>
                           <span className="member-row-name">
-                            {m.user_name} {currentUser?.id === m.user_id ? "(You)" : ""}
+                            {getMemberName(m)} {currentUser?.id === m.user_id ? "(You)" : ""}
                           </span>
                         </div>
 
@@ -622,10 +706,10 @@ export default function AddGroupExpenseModal({
                     <div key={m.user_id} className="member-split-input-row">
                       <div className="member-row-info">
                         <div className="member-avatar-circle">
-                          {getUserInitials(m.user_name)}
+                          {getUserInitials(getMemberName(m))}
                         </div>
                         <span className="member-row-name">
-                          {m.user_name} {currentUser?.id === m.user_id ? "(You)" : ""}
+                          {getMemberName(m)} {currentUser?.id === m.user_id ? "(You)" : ""}
                         </span>
                       </div>
 
@@ -673,10 +757,10 @@ export default function AddGroupExpenseModal({
                       <div key={m.user_id} className="member-split-input-row">
                         <div className="member-row-info">
                           <div className="member-avatar-circle">
-                            {getUserInitials(m.user_name)}
+                            {getUserInitials(getMemberName(m))}
                           </div>
                           <span className="member-row-name">
-                            {m.user_name} {currentUser?.id === m.user_id ? "(You)" : ""}
+                            {getMemberName(m)} {currentUser?.id === m.user_id ? "(You)" : ""}
                           </span>
                         </div>
 
@@ -840,7 +924,13 @@ export default function AddGroupExpenseModal({
               ) : (
                 <>
                   <Check size={18} />
-                  <span>Save Group Expense (₹{numAmount > 0 ? numAmount.toLocaleString() : "0.00"})</span>
+                  <span>
+                    {isConfirmMode
+                      ? `Confirm & Split (₹${numAmount > 0 ? numAmount.toLocaleString() : "0.00"})`
+                      : isPendingAmount
+                      ? "Save as Pending Expense"
+                      : `Save Group Expense (₹${numAmount > 0 ? numAmount.toLocaleString() : "0.00"})`}
+                  </span>
                 </>
               )}
             </button>

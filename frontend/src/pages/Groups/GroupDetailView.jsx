@@ -21,7 +21,10 @@ import {
   KeyRound,
   MessageSquare,
   FileText,
-  X
+  X,
+  Clock,
+  AlertTriangle,
+  Ban
 } from "lucide-react";
 import { CategoryIcon } from "../../utils/icons";
 import {
@@ -57,7 +60,9 @@ export default function GroupDetailView({
   currentUser,
   onBack,
   externalAddTrigger,
-  initialTab = "expenses"
+  initialTab = "expenses",
+  initialPendingExpenseId = null,
+  onPendingHandled = null
 }) {
   const [activeTab, setActiveTab] = useState(initialTab || "expenses");
   const [group, setGroup] = useState(null);
@@ -74,6 +79,7 @@ export default function GroupDetailView({
 
   // Modals
   const [showAddExpense, setShowAddExpense] = useState(false);
+  const [confirmingExpense, setConfirmingExpense] = useState(null);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [settlePreload, setSettlePreload] = useState({ payerId: null, receiverId: null, amount: "" });
@@ -132,6 +138,20 @@ export default function GroupDetailView({
     }
   }, [groupId]);
 
+  useEffect(() => {
+    if (initialPendingExpenseId && expenses.length > 0) {
+      const target = expenses.find(
+        (ex) => ex.id === Number(initialPendingExpenseId) && ex.status === "pending_amount"
+      );
+      if (target) {
+        setActiveTab("expenses");
+        setConfirmingExpense(target);
+        setShowAddExpense(true);
+        if (onPendingHandled) onPendingHandled();
+      }
+    }
+  }, [initialPendingExpenseId, expenses]);
+
   // Dynamic sync: refresh on window focus and periodically so admin sees guest acceptance immediately
   useEffect(() => {
     if (!groupId) return;
@@ -179,6 +199,22 @@ export default function GroupDetailView({
       showSuccess("Group expense deleted!");
     } catch (err) {
       showError("Failed to delete expense", err.message);
+    }
+  };
+
+  const handleCancelPendingExpense = async (expense) => {
+    const ok = await confirmDelete({
+      title: `Cancel "${expense.title}"?`,
+      text: "This pending expense will be cancelled and automatic reminders will stop.",
+      confirmButtonText: "Yes, cancel expense"
+    });
+    if (!ok) return;
+    try {
+      await api.cancelPendingGroupExpense(groupId, expense.id);
+      await loadAllGroupData();
+      showSuccess("Pending expense cancelled", "Scheduled reminders have been stopped.");
+    } catch (err) {
+      showError("Could not cancel pending expense", err.message);
     }
   };
 
@@ -259,6 +295,8 @@ export default function GroupDetailView({
 
   const myNetBalance = dashboard ? dashboard.my_net_balance : 0;
   const isAdmin = group && group.my_role === "admin";
+  const pendingExpenses = expenses.filter((ex) => ex.status === "pending_amount");
+  const confirmedExpenses = expenses.filter((ex) => ex.status !== "pending_amount");
 
   return (
     <div className="group-detail-page">
@@ -420,7 +458,12 @@ export default function GroupDetailView({
               className={`group-tab-btn ${activeTab === t.id ? "active" : ""}`}
             >
               {t.label}
-              {t.id === "expenses" && ` (${expenses.length})`}
+              {t.id === "expenses" && ` (${confirmedExpenses.length})`}
+              {t.id === "expenses" && pendingExpenses.length > 0 && (
+                <span className="group-tab-pending-pill">
+                  {pendingExpenses.length} pending
+                </span>
+              )}
               {t.id === "members" && ` (${members.length})`}
             </button>
           ))}
@@ -660,166 +703,271 @@ export default function GroupDetailView({
 
       {/* TAB 2: EXPENSES LIST (GROUP INBOX) */}
       {activeTab === "expenses" && (
-        <div style={{ background: "#ffffff", padding: "18px 20px", borderRadius: "20px", boxShadow: "0 4px 20px rgba(0, 0, 0, 0.04)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px", flexWrap: "wrap", gap: "10px" }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800 }}>Group Expenses Inbox ({expenses.length})</h3>
-              <p style={{ margin: "2px 0 0", fontSize: "0.82rem", color: "#64748b" }}>
-                All shared bills, grocery, rent, and outings in real time
-              </p>
-            </div>
-            <button
-              onClick={() => setShowAddExpense(true)}
-              className="primary-button"
-              style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "8px 16px", borderRadius: "12px" }}
-            >
-              <Plus size={16} />
-              <span>Add Expense</span>
-            </button>
-          </div>
-
-          {expenses.length > 0 ? (
-            <div className="group-inbox-feed">
-              {expenses.map((e) => {
-                const isPayer = e.paid_by === currentUser?.id;
-                const mySplit = e.splits?.find((s) => s.user_id === currentUser?.id);
-
-                return (
-                  <div key={e.id} className="group-inbox-item">
-                    <div
-                      className="group-inbox-cat-icon"
-                      style={{ background: "#EEF2FF", color: "#4F46E5" }}
-                    >
-                      <CategoryIcon name={e.category_name || e.title} size={18} />
-                    </div>
-
-                    <div className="group-inbox-content">
-                      <div className="group-inbox-top-row">
-                        <span className="group-inbox-title">{e.title}</span>
-                        <span className="group-inbox-total">
-                          ₹{e.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                        </span>
-                      </div>
-
-                      <div className="group-inbox-sub-row">
-                        <span>
-                          Paid by <strong style={{ color: isPayer ? "#4F46E5" : "inherit" }}>{isPayer ? "You" : e.payer_name}</strong> • {e.expense_date} • {e.category_name} • {e.payment_method}
-                        </span>
-
-                        <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
-                          <span
-                            className={`status-pill ${e.splits?.every((s) => s.is_settled) ? "pill-normal" : "pill-warning"}`}
-                            style={{ fontSize: "0.7rem", padding: "2px 8px" }}
-                          >
-                            {e.splits?.every((s) => s.is_settled) ? "Settled" : "Unsettled"}
-                          </span>
-
-                          <span
-                            className="group-inbox-share-pill"
-                            style={{
-                              background: isPayer ? "#f0fdf4" : mySplit ? "#fef2f2" : "#f8fafc",
-                              color: isPayer ? "#16a34a" : mySplit ? "#dc2626" : "#64748b"
-                            }}
-                          >
-                            {isPayer
-                              ? `You lent ₹${(e.amount - (mySplit?.owed_amount || 0)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
-                              : mySplit
-                              ? `You owe ₹${mySplit.owed_amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
-                              : "Not involved"}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Split Tags */}
-                      {e.splits && e.splits.length > 0 && (
-                        <div style={{
-                          display: "flex",
-                          flexWrap: "wrap",
-                          gap: "6px",
-                          marginTop: "8px",
-                          paddingTop: "6px",
-                          borderTop: "1px dashed #f1f5f9",
-                          fontSize: "0.75rem",
-                          color: "#64748b"
-                        }}>
-                          <span style={{ fontWeight: 600 }}>Splits:</span>
-                          {e.splits.map((s) => (
-                            <span key={s.id} style={{ background: "#f8fafc", padding: "1px 6px", borderRadius: "6px" }}>
-                              {s.user_name}: ₹{s.owed_amount.toLocaleString("en-IN")}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {e.description && (
-                        <div style={{ fontSize: "0.76rem", color: "#64748b", fontStyle: "italic", marginTop: "4px" }}>
-                          "{e.description}"
-                        </div>
-                      )}
-
-                      {e.receipt_url && (
-                        <div style={{ marginTop: "8px" }}>
-                          <button
-                            type="button"
-                            className="receipt-pill-btn"
-                            onClick={() => setViewingReceiptUrl(e.receipt_url)}
-                          >
-                            <FileText size={13} />
-                            <span>View Payment Proof</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {(isPayer || isAdmin) && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteExpense(e.id)}
-                        style={{ border: "none", background: "transparent", color: "#ef4444", cursor: "pointer", padding: "6px", opacity: 0.7 }}
-                        title="Delete Expense"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    )}
+        <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+          {pendingExpenses.length > 0 && (
+            <div className="panel pending-inbox-section">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", marginBottom: "14px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <div className="pending-section-icon">
+                    <Clock size={18} />
                   </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div
-              style={{
-                textAlign: "center",
-                padding: "48px 20px",
-                background: "#f8fafc",
-                borderRadius: "14px",
-                border: "1.5px dashed #cbd5e1",
-                margin: "10px 0"
-              }}
-            >
-              <Receipt size={42} style={{ margin: "0 auto 12px", color: "#6366f1", opacity: 0.8 }} />
-              <h4 style={{ margin: "0 0 6px", fontSize: "1rem", color: "#1e293b", fontWeight: 700 }}>
-                No expenses yet. Add your first group expense.
-              </h4>
-              <p style={{ margin: "0 0 18px", fontSize: "0.85rem", color: "#64748b" }}>
-                Split dinner, hostel groceries, cab rides, or rent effortlessly with your group.
-              </p>
-              <button
-                type="button"
-                onClick={() => setShowAddExpense(true)}
-                className="primary-button"
-                style={{
-                  padding: "10px 22px",
-                  fontSize: "0.88rem",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "8px"
-                }}
-              >
-                <Plus size={16} />
-                <span>Add Group Expense</span>
-              </button>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>
+                      Pending Expenses ({pendingExpenses.length})
+                    </h3>
+                    <p style={{ margin: "2px 0 0", fontSize: "0.8rem", color: "#64748b" }}>
+                      Excluded from group balances &amp; reports until amount is confirmed.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                {pendingExpenses.map((pe) => {
+                  const reporterId = pe.reported_by || pe.paid_by;
+                  const canAct = currentUser?.id === reporterId || isAdmin;
+                  return (
+                    <div key={`g-pend-${pe.id}`} className={`pending-expense-card ${pe.is_overdue ? "overdue" : ""}`}>
+                      <div className="pending-expense-main">
+                        <div className="pending-expense-left">
+                          <div className="pending-cat-badge">
+                            <CategoryIcon name={pe.category_name || pe.title} size={18} />
+                          </div>
+                          <div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                              <strong className="pending-exp-title">{pe.title}</strong>
+                              <span className={`pending-status-chip ${pe.is_overdue ? "overdue" : ""}`}>
+                                {pe.is_overdue ? "Overdue (72h+)" : "Pending Amount"}
+                              </span>
+                              {pe.reminder_stage_sent > 0 && (
+                                <span className="pending-reminder-tag">
+                                  Reminder {Math.min(pe.reminder_stage_sent, 3)}/3 Sent
+                                </span>
+                              )}
+                            </div>
+                            <div className="pending-exp-meta">
+                              <span>Reported by <strong>{pe.reporter_name || pe.payer_name}</strong></span>
+                              <span>•</span>
+                              <span>{pe.payment_method}</span>
+                              <span>•</span>
+                              <span>Expense Date: {pe.expense_date}</span>
+                              {pe.reported_at && (
+                                <>
+                                  <span>•</span>
+                                  <span>Reported: {pe.reported_at}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="pending-expense-right">
+                          <div className="pending-amount-placeholder">Amount Pending</div>
+                          {canAct && (
+                            <div className="pending-actions-row">
+                              <button
+                                type="button"
+                                className="primary-button pending-confirm-btn"
+                                onClick={() => {
+                                  setConfirmingExpense(pe);
+                                  setShowAddExpense(true);
+                                }}
+                              >
+                                <Check size={14} />
+                                <span>Confirm Amount</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="outline-button pending-cancel-btn"
+                                onClick={() => handleCancelPendingExpense(pe)}
+                              >
+                                <Ban size={14} />
+                                <span>Cancel</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
+
+          <div style={{ background: "#ffffff", padding: "18px 20px", borderRadius: "20px", boxShadow: "0 4px 20px rgba(0, 0, 0, 0.04)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px", flexWrap: "wrap", gap: "10px" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800 }}>Group Expenses Inbox ({confirmedExpenses.length})</h3>
+                <p style={{ margin: "2px 0 0", fontSize: "0.82rem", color: "#64748b" }}>
+                  Confirmed shared bills, grocery, rent, and outings in real time
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setConfirmingExpense(null);
+                  setShowAddExpense(true);
+                }}
+                className="primary-button"
+                style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "8px 16px", borderRadius: "12px" }}
+              >
+                <Plus size={16} />
+                <span>Add Expense</span>
+              </button>
+            </div>
+
+            {confirmedExpenses.length > 0 ? (
+              <div className="group-inbox-feed">
+                {confirmedExpenses.map((e) => {
+                  const isPayer = e.paid_by === currentUser?.id;
+                  const mySplit = e.splits?.find((s) => s.user_id === currentUser?.id);
+
+                  return (
+                    <div key={e.id} className="group-inbox-item">
+                      <div
+                        className="group-inbox-cat-icon"
+                        style={{ background: "#EEF2FF", color: "#4F46E5" }}
+                      >
+                        <CategoryIcon name={e.category_name || e.title} size={18} />
+                      </div>
+
+                      <div className="group-inbox-content">
+                        <div className="group-inbox-top-row">
+                          <span className="group-inbox-title">{e.title}</span>
+                          <span className="group-inbox-total">
+                            ₹{Number(e.amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+
+                        <div className="group-inbox-sub-row">
+                          <span>
+                            Paid by <strong style={{ color: isPayer ? "#4F46E5" : "inherit" }}>{isPayer ? "You" : e.payer_name}</strong> • {e.expense_date} • {e.category_name} • {e.payment_method}
+                          </span>
+
+                          <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                            <span
+                              className={`status-pill ${e.splits?.every((s) => s.is_settled) ? "pill-normal" : "pill-warning"}`}
+                              style={{ fontSize: "0.7rem", padding: "2px 8px" }}
+                            >
+                              {e.splits?.every((s) => s.is_settled) ? "Settled" : "Unsettled"}
+                            </span>
+
+                            <span
+                              className="group-inbox-share-pill"
+                              style={{
+                                background: isPayer ? "#f0fdf4" : mySplit ? "#fef2f2" : "#f8fafc",
+                                color: isPayer ? "#16a34a" : mySplit ? "#dc2626" : "#64748b"
+                              }}
+                            >
+                              {isPayer
+                                ? `You lent ₹${(Number(e.amount || 0) - (mySplit?.owed_amount || 0)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                                : mySplit
+                                ? `You owe ₹${mySplit.owed_amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+                                : "Not involved"}
+                            </span>
+                          </div>
+                        </div>
+
+                        {e.confirmed_at && e.confirmer_name && (
+                          <div style={{ fontSize: "0.72rem", color: "#0D9488", marginTop: "3px" }}>
+                            Confirmed by {e.confirmer_name} on {e.confirmed_at}
+                          </div>
+                        )}
+
+                        {/* Split Tags */}
+                        {e.splits && e.splits.length > 0 && (
+                          <div style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: "6px",
+                            marginTop: "8px",
+                            paddingTop: "6px",
+                            borderTop: "1px dashed #f1f5f9",
+                            fontSize: "0.75rem",
+                            color: "#64748b"
+                          }}>
+                            <span style={{ fontWeight: 600 }}>Splits:</span>
+                            {e.splits.map((s) => (
+                              <span key={s.id} style={{ background: "#f8fafc", padding: "1px 6px", borderRadius: "6px" }}>
+                                {s.user_name}: ₹{s.owed_amount.toLocaleString("en-IN")}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {e.description && (
+                          <div style={{ fontSize: "0.76rem", color: "#64748b", fontStyle: "italic", marginTop: "4px" }}>
+                            "{e.description}"
+                          </div>
+                        )}
+
+                        {e.receipt_url && (
+                          <div style={{ marginTop: "8px" }}>
+                            <button
+                              type="button"
+                              className="receipt-pill-btn"
+                              onClick={() => setViewingReceiptUrl(e.receipt_url)}
+                            >
+                              <FileText size={13} />
+                              <span>View Payment Proof</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {(isPayer || isAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteExpense(e.id)}
+                          style={{ border: "none", background: "transparent", color: "#ef4444", cursor: "pointer", padding: "6px", opacity: 0.7 }}
+                          title="Delete Expense"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: "48px 20px",
+                  background: "#f8fafc",
+                  borderRadius: "14px",
+                  border: "1.5px dashed #cbd5e1",
+                  margin: "10px 0"
+                }}
+              >
+                <Receipt size={42} style={{ margin: "0 auto 12px", color: "#6366f1", opacity: 0.8 }} />
+                <h4 style={{ margin: "0 0 6px", fontSize: "1rem", color: "#1e293b", fontWeight: 700 }}>
+                  {pendingExpenses.length > 0 ? "Only pending expenses in this group so far" : "No expenses yet. Add your first group expense."}
+                </h4>
+                <p style={{ margin: "0 0 18px", fontSize: "0.85rem", color: "#64748b" }}>
+                  Split dinner, hostel groceries, cab rides, or rent effortlessly with your group.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmingExpense(null);
+                    setShowAddExpense(true);
+                  }}
+                  className="primary-button"
+                  style={{
+                    padding: "10px 22px",
+                    fontSize: "0.88rem",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "8px"
+                  }}
+                >
+                  <Plus size={16} />
+                  <span>Add Group Expense</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1417,15 +1565,15 @@ export default function GroupDetailView({
                         {exp.title}
                       </div>
                       <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "2px" }}>
-                        Paid by {exp.payer_name} • {exp.expense_date} • {exp.category_name} ({exp.payment_method})
+                        {exp.status === "pending_amount" ? `Reported by ${exp.reporter_name || exp.payer_name}` : `Paid by ${exp.payer_name}`} • {exp.expense_date} • {exp.category_name} ({exp.payment_method})
                       </div>
                     </div>
                     <div style={{ textAlign: "right" }}>
-                      <div style={{ fontWeight: 700, color: "#ef4444", fontSize: "0.95rem" }}>
-                        ₹{exp.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      <div style={{ fontWeight: 700, color: exp.status === "pending_amount" ? "#d97706" : "#ef4444", fontSize: "0.95rem" }}>
+                        {exp.status === "pending_amount" ? "Pending" : `₹${Number(exp.amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
                       </div>
                       <div style={{ fontSize: "0.75rem", color: "#4F46E5", textTransform: "capitalize" }}>
-                        {exp.split_type} split
+                        {exp.status === "pending_amount" ? "awaiting confirmation" : `${exp.split_type} split`}
                       </div>
                     </div>
                   </div>
@@ -1595,8 +1743,15 @@ export default function GroupDetailView({
           groupId={groupId}
           members={members}
           currentUser={currentUser}
-          onClose={() => setShowAddExpense(false)}
-          onExpenseAdded={loadAllGroupData}
+          pendingExpense={confirmingExpense}
+          onClose={() => {
+            setShowAddExpense(false);
+            setConfirmingExpense(null);
+          }}
+          onExpenseAdded={async () => {
+            setConfirmingExpense(null);
+            await loadAllGroupData();
+          }}
         />
       )}
 

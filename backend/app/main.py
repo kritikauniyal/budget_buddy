@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -51,15 +52,54 @@ try:
             if "auth_provider" not in _user_cols:
                 _conn.execute(sa_text("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(50) NULL DEFAULT 'local'"))
             _conn.commit()
+    if "group_expenses" in _insp.get_table_names():
+        _ge_cols = [c["name"] for c in _insp.get_columns("group_expenses")]
+        with engine.connect() as _conn:
+            try:
+                _conn.execute(sa_text("ALTER TABLE group_expenses MODIFY COLUMN amount DECIMAL(12, 2) NULL"))
+            except Exception:
+                pass
+            if "status" not in _ge_cols:
+                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'confirmed'"))
+            if "reported_by" not in _ge_cols:
+                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN reported_by INT NULL"))
+            if "confirmed_by" not in _ge_cols:
+                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN confirmed_by INT NULL"))
+            if "cancelled_by" not in _ge_cols:
+                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN cancelled_by INT NULL"))
+            if "participant_ids_json" not in _ge_cols:
+                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN participant_ids_json TEXT NULL"))
+            if "reported_at" not in _ge_cols:
+                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN reported_at DATETIME NULL"))
+            if "confirmed_at" not in _ge_cols:
+                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN confirmed_at DATETIME NULL"))
+            if "cancelled_at" not in _ge_cols:
+                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN cancelled_at DATETIME NULL"))
+            _conn.execute(sa_text("UPDATE group_expenses SET status = 'confirmed' WHERE status IS NULL OR status = ''"))
+            _conn.execute(sa_text("UPDATE group_expenses SET reported_by = paid_by WHERE reported_by IS NULL"))
+            _conn.commit()
 except Exception:
     pass
+
+from app.services.pending_reminders import start_reminder_scheduler, stop_reminder_scheduler
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    start_reminder_scheduler()
+    try:
+        yield
+    finally:
+        stop_reminder_scheduler()
+
 
 app = FastAPI(
     title=settings.APP_NAME,
     description="Professional Personal Expense and Budget Management System",
     version="1.0.0",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 # CORS Configuration - Allow local dev and Render deployments

@@ -10,14 +10,29 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { MasterReportData } from '../api/client';
 import { cn } from '../lib/cn';
 import { niceDate } from '../lib/dates';
 import { go } from '../lib/hooks';
-import { money } from '../lib/money';
+import { money, percent } from '../lib/money';
 import { useStore } from '../lib/store';
-import { Badge, Button, Card, CategoryIcon, EmptyState, Row, useToast } from '../ui';
+import {
+  Avatar,
+  Badge,
+  BarList,
+  Button,
+  Card,
+  CategoryIcon,
+  ColumnChart,
+  DataTable,
+  EmptyState,
+  Legend,
+  Progress,
+  Row,
+  Segmented,
+  useToast,
+} from '../ui';
 import { PageHeader } from './Shell';
 
 function parseMonthYearFromLocation(): { month?: number; year?: number } {
@@ -38,6 +53,20 @@ function shiftMonthYear(year: number, month: number, delta: number): { year: num
   return { year: d.getFullYear(), month: d.getMonth() + 1 };
 }
 
+type MasterScopeTab = 'all' | 'personal' | 'groups';
+
+const SERIES_FLOW = [
+  { name: 'Received', color: 'var(--fm-chart-received)' },
+  { name: 'Personal', color: 'var(--fm-chart-spent)' },
+  { name: 'Group share', color: '#B0410E' },
+];
+
+const SERIES_GROUPS = [
+  { name: 'Group spend', color: '#1E40AF' },
+  { name: 'You paid', color: '#0A6F4C' },
+  { name: 'Your share', color: '#B0410E' },
+];
+
 export function MasterReport() {
   const { api } = useStore();
   const toast = useToast();
@@ -47,6 +76,7 @@ export function MasterReport() {
   const [errMsg, setErrMsg] = useState('');
   const [report, setReport] = useState<MasterReportData | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [viewTab, setViewTab] = useState<MasterScopeTab>('all');
 
   const loadMaster = useCallback(
     async (month?: number, year?: number) => {
@@ -68,6 +98,118 @@ export function MasterReport() {
   useEffect(() => {
     void loadMaster(picked.month, picked.year);
   }, [loadMaster, picked.month, picked.year]);
+
+  const charts = useMemo(() => {
+    if (!report) return null;
+    const { personal, groups, overview } = report;
+
+    // 1. Week-by-week cashflow across the selected month
+    const weekDefs = [
+      { label: 'W1', title: 'Days 1–7', min: 1, max: 7 },
+      { label: 'W2', title: 'Days 8–14', min: 8, max: 14 },
+      { label: 'W3', title: 'Days 15–21', min: 15, max: 21 },
+      { label: 'W4', title: 'Days 22–28', min: 22, max: 28 },
+      { label: 'W5', title: 'Days 29–31', min: 29, max: 31 },
+    ];
+    const dayOf = (iso: string) => Number(iso.slice(8, 10)) || 1;
+    const weekCols = weekDefs.map((w) => {
+      const inc = personal.incomes
+        .filter((i) => {
+          const d = dayOf(i.date);
+          return d >= w.min && d <= w.max;
+        })
+        .reduce((s, i) => s + i.amount, 0);
+      const pExp = personal.expenses
+        .filter((e) => {
+          const d = dayOf(e.date);
+          return d >= w.min && d <= w.max;
+        })
+        .reduce((s, e) => s + e.amount, 0);
+      const gShare = groups.reduce(
+        (acc, g) =>
+          acc +
+          g.bills
+            .filter((b) => {
+              const d = dayOf(b.date);
+              return d >= w.min && d <= w.max;
+            })
+            .reduce((s, b) => s + b.your_share, 0),
+        0
+      );
+      return { label: w.label, title: w.title, values: [inc, pExp, gShare] };
+    });
+
+    // 2. Personal vs each active group's share breakdown
+    const combinedTotal = Math.max(overview.combined_expenses, 0);
+    const scopeMixRaw = [
+      ...(overview.personal_expenses > 0 ? [{ name: 'Personal own spending', amount: overview.personal_expenses }] : []),
+      ...groups
+        .filter((g) => g.period_your_share > 0)
+        .map((g) => ({ name: g.name, amount: g.period_your_share })),
+    ].sort((a, b) => b.amount - a.amount);
+    const scopeMixRows = scopeMixRaw.map((x) => ({
+      name: x.name,
+      amount: x.amount,
+      share: combinedTotal > 0 ? x.amount / combinedTotal : 0,
+    }));
+
+    // 3. Combined Category Mix (Personal + your share across all groups)
+    const combCatMap = new Map<string, number>();
+    for (const c of personal.category_breakdown) {
+      combCatMap.set(c.category, (combCatMap.get(c.category) || 0) + c.amount);
+    }
+    for (const g of groups) {
+      for (const b of g.bills) {
+        const cat = b.category || 'Group Shared';
+        combCatMap.set(cat, (combCatMap.get(cat) || 0) + b.your_share);
+      }
+    }
+    const combCatRows = Array.from(combCatMap.entries())
+      .filter(([, amt]) => amt > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([name, amount]) => ({
+        name,
+        amount,
+        share: combinedTotal > 0 ? amount / combinedTotal : 0,
+      }));
+
+    // 4. All Groups Category & Payment Method Mix
+    const grpCatMap = new Map<string, number>();
+    const grpPmMap = new Map<string, number>();
+    let grpBillTotal = 0;
+    for (const g of groups) {
+      for (const b of g.bills) {
+        grpBillTotal += b.amount;
+        const cat = b.category || 'General';
+        const pm = b.payment_method || 'UPI';
+        grpCatMap.set(cat, (grpCatMap.get(cat) || 0) + b.amount);
+        grpPmMap.set(pm, (grpPmMap.get(pm) || 0) + b.amount);
+      }
+    }
+    const grpCatRows = Array.from(grpCatMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, amount]) => ({
+        name,
+        amount,
+        share: grpBillTotal > 0 ? amount / grpBillTotal : 0,
+      }));
+    const grpPmRows = Array.from(grpPmMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, amount]) => ({
+        name,
+        amount,
+        share: grpBillTotal > 0 ? amount / grpBillTotal : 0,
+      }));
+
+    const groupCols = groups.map((g) => ({
+      label: g.name.length > 10 ? `${g.name.slice(0, 9)}…` : g.name,
+      title: g.name,
+      values: [g.period_total_spend, g.period_your_paid, g.period_your_share],
+    }));
+
+    return { weekCols, scopeMixRows, combCatRows, grpCatRows, grpPmRows, groupCols };
+  }, [report]);
 
   const handleDownloadPdf = async () => {
     if (!report) return;
@@ -116,7 +258,7 @@ export function MasterReport() {
     );
   }
 
-  if (status === 'error' || !report) {
+  if (status === 'error' || !report || !charts) {
     const isAuthErr = /session|auth|guest|sign in|401|403/i.test(errMsg);
     return (
       <>
@@ -135,6 +277,10 @@ export function MasterReport() {
   }
 
   const { meta, overview, personal, groups_summary: gs, groups } = report;
+  const heroUsedPct = overview.total_income > 0 ? Math.min(100, (overview.combined_expenses / overview.total_income) * 100) : 0;
+  const heroOver = overview.total_income > 0 && overview.combined_expenses > overview.total_income;
+  const showPersonal = viewTab === 'all' || viewTab === 'personal';
+  const showGroups = viewTab === 'all' || viewTab === 'groups';
 
   return (
     <div className="space-y-5">
@@ -232,10 +378,87 @@ export function MasterReport() {
             <p className="mt-0.5 text-title font-extrabold tabular-nums">{overview.savings_rate}%</p>
           </div>
         </div>
+
+        {overview.total_income > 0 && (
+          <div className="mt-5">
+            <p className="mb-2 text-label font-medium text-on-hero-muted">
+              {heroOver
+                ? 'Combined spending exceeded monthly personal income'
+                : `${percent(heroUsedPct / 100)} of income used across Personal + Group shares`}
+            </p>
+            <div aria-hidden className="h-3 overflow-hidden rounded-full bg-white/20">
+              <div
+                className={cn('h-full rounded-full', heroOver ? 'bg-[#FFB08A]' : 'bg-white')}
+                style={{ width: `${heroUsedPct}%` }}
+              />
+            </div>
+          </div>
+        )}
       </section>
 
+      {/* Scope switcher matching Reports UX (prints all sections automatically) */}
+      <div className="md:max-w-md print:hidden">
+        <Segmented
+          label="Report view"
+          value={viewTab}
+          onChange={(v) => setViewTab(v as MasterScopeTab)}
+          options={[
+            { value: 'all', label: 'Overview & All' },
+            { value: 'personal', label: 'Personal' },
+            { value: 'groups', label: `Groups (${gs.group_count})` },
+          ]}
+        />
+      </div>
+
+      {/* CONSOLIDATED CHARTS (Weekly cashflow + Personal vs Group mix + Top Categories) */}
+      <div className={cn('grid gap-4 lg:grid-cols-2', viewTab !== 'all' && 'hidden print:grid')}>
+        <Card className="lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-heading">Money Flow by Week ({meta.period_label})</h2>
+              <p className="text-label font-medium text-muted">
+                Personal income received vs personal expenses and your group shares.
+              </p>
+            </div>
+            <Legend series={SERIES_FLOW} />
+          </div>
+          <ColumnChart
+            label={`Weekly cashflow in ${meta.period_label}`}
+            series={SERIES_FLOW}
+            columns={charts.weekCols}
+          />
+        </Card>
+
+        <Card>
+          <h2 className="text-heading">Personal vs Groups Share</h2>
+          <p className="mt-0.5 text-label font-medium text-muted">
+            Your own spending alongside your confirmed share in each group.
+          </p>
+          {charts.scopeMixRows.length ? (
+            <BarList rows={charts.scopeMixRows} color="var(--fm-chart-spent)" />
+          ) : (
+            <p className="mt-3 text-body text-muted">No confirmed spending recorded in {meta.period_label}.</p>
+          )}
+        </Card>
+
+        <Card>
+          <h2 className="text-heading">Top Combined Categories</h2>
+          <p className="mt-0.5 text-label font-medium text-muted">
+            Combined Personal + Group share distribution by category.
+          </p>
+          {charts.combCatRows.length ? (
+            <BarList rows={charts.combCatRows} color="#0D9488" />
+          ) : (
+            <p className="mt-3 text-body text-muted">No category spending recorded in {meta.period_label}.</p>
+          )}
+        </Card>
+      </div>
+
       {/* SECTION 1: PERSONAL FINANCIAL REPORT */}
-      <section aria-labelledby="mr-personal-heading" className="space-y-4">
+      <section
+        aria-labelledby="mr-personal-heading"
+        className={cn('space-y-4', !showPersonal && 'hidden print:block')}
+      >
         <div className="flex items-center gap-2">
           <Wallet size={20} className="text-accent" aria-hidden />
           <h2 id="mr-personal-heading" className="text-title font-extrabold">
@@ -273,71 +496,76 @@ export function MasterReport() {
           </Card>
         </div>
 
+        {personal.budget_performance.has_budget && personal.budget_performance.overall && (() => {
+          const ovb = personal.budget_performance.overall;
+          const bTone = ovb.utilization_pct > 100 ? 'over' : ovb.utilization_pct >= 80 ? 'close' : 'ok';
+          return (
+            <Card className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-heading">Personal Budget Performance</h3>
+                  <p className="text-label text-muted">
+                    Spent {money(ovb.spent)} of {money(ovb.budgeted)} ({ovb.remaining >= 0 ? `${money(ovb.remaining)} left` : `${money(Math.abs(ovb.remaining))} over`})
+                  </p>
+                </div>
+                <Badge tone={bTone === 'over' ? 'bad' : bTone === 'close' ? 'warn' : 'good'}>
+                  {ovb.utilization_pct}% used
+                </Badge>
+              </div>
+              <Progress label="Monthly personal budget" percent={ovb.utilization_pct} tone={bTone} />
+              {personal.budget_performance.categories.length > 0 && (
+                <div className="grid gap-3 pt-2 sm:grid-cols-2">
+                  {personal.budget_performance.categories.map((cb) => {
+                    const pct = cb.budgeted > 0 ? Math.round((cb.spent / cb.budgeted) * 100) : 0;
+                    const cTone = pct > 100 ? 'over' : pct >= 80 ? 'close' : 'ok';
+                    return (
+                      <div key={cb.category_name} className="rounded-xl bg-sunk p-3">
+                        <div className="mb-1.5 flex items-center justify-between text-label">
+                          <span className="font-bold text-ink">{cb.category_name}</span>
+                          <span className="tabular-nums text-muted">
+                            {money(cb.spent)} / {money(cb.budgeted)}
+                          </span>
+                        </div>
+                        <Progress label={`${cb.category_name} limit`} percent={pct} tone={cTone} />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+          );
+        })()}
+
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
             <h3 className="text-heading">Personal Spending by Category</h3>
             {personal.category_breakdown.length ? (
-              <ul className="mt-3 space-y-3">
-                {personal.category_breakdown.map((c) => (
-                  <li key={c.category} className="flex items-center gap-3">
-                    <CategoryIcon name={c.category} size={36} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex justify-between gap-2 text-body">
-                        <span className="truncate font-bold">{c.category}</span>
-                        <span className="shrink-0 font-bold tabular-nums">{money(c.amount)}</span>
-                      </div>
-                      <div aria-hidden className="mt-1 h-2 overflow-hidden rounded-full bg-sunk">
-                        <div className="h-full rounded-full bg-chart-spent" style={{ width: `${c.percentage}%` }} />
-                      </div>
-                    </div>
-                    <span className="w-12 text-right text-label font-semibold text-muted">{c.percentage}%</span>
-                  </li>
-                ))}
-              </ul>
+              <BarList
+                color="var(--fm-chart-spent)"
+                rows={personal.category_breakdown.map((c) => ({
+                  name: c.category,
+                  amount: c.amount,
+                  share: c.percentage / 100,
+                }))}
+              />
             ) : (
               <p className="mt-3 text-body text-muted">No personal expenses recorded in {meta.period_label}.</p>
             )}
           </Card>
 
           <Card>
-            <h3 className="text-heading">Payment Methods &amp; Budget Performance</h3>
+            <h3 className="text-heading">Personal Payment Methods</h3>
             {personal.payment_method_breakdown.length ? (
-              <ul className="mt-3 divide-y divide-line">
-                {personal.payment_method_breakdown.map((pm) => (
-                  <li key={pm.payment_method} className="flex items-center justify-between py-2 text-body">
-                    <span className="font-semibold">
-                      {pm.payment_method} <span className="text-label text-muted">({pm.count})</span>
-                    </span>
-                    <span className="font-bold tabular-nums">
-                      {money(pm.amount)} <span className="text-label text-muted">({pm.percentage}%)</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <BarList
+                color="#0A6F4C"
+                rows={personal.payment_method_breakdown.map((pm) => ({
+                  name: `${pm.payment_method} (${pm.count})`,
+                  amount: pm.amount,
+                  share: pm.percentage / 100,
+                }))}
+              />
             ) : (
               <p className="mt-3 text-body text-muted">No personal payments in {meta.period_label}.</p>
-            )}
-            {personal.budget_performance.has_budget && personal.budget_performance.overall && (
-              <div className="mt-4 rounded-xl bg-sunk p-3">
-                <div className="flex items-center justify-between text-label">
-                  <span className="font-bold text-ink">Monthly Personal Budget</span>
-                  <Badge
-                    tone={
-                      personal.budget_performance.overall.utilization_pct > 100
-                        ? 'bad'
-                        : personal.budget_performance.overall.utilization_pct >= 80
-                          ? 'warn'
-                          : 'good'
-                    }
-                  >
-                    {personal.budget_performance.overall.utilization_pct}% used
-                  </Badge>
-                </div>
-                <p className="mt-1 text-label text-muted">
-                  Spent {money(personal.budget_performance.overall.spent)} of{' '}
-                  {money(personal.budget_performance.overall.budgeted)}
-                </p>
-              </div>
             )}
           </Card>
         </div>
@@ -370,7 +598,10 @@ export function MasterReport() {
       </section>
 
       {/* SECTION 2: ALL GROUPS FINANCIAL REPORT */}
-      <section aria-labelledby="mr-groups-heading" className="space-y-4">
+      <section
+        aria-labelledby="mr-groups-heading"
+        className={cn('space-y-4', !showGroups && 'hidden print:block')}
+      >
         <div className="flex items-center gap-2">
           <Users size={20} className="text-accent" aria-hidden />
           <h2 id="mr-groups-heading" className="text-title font-extrabold">
@@ -407,6 +638,41 @@ export function MasterReport() {
           </Card>
         </div>
 
+        {groups.length > 0 && (
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card className="lg:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-heading">Group-by-Group Comparison</h3>
+                  <p className="text-label font-medium text-muted">
+                    Period spend vs your payments vs your share per group.
+                  </p>
+                </div>
+                <Legend series={SERIES_GROUPS} />
+              </div>
+              <ColumnChart
+                label="Group comparison"
+                series={SERIES_GROUPS}
+                columns={charts.groupCols}
+              />
+            </Card>
+
+            {charts.grpCatRows.length > 0 && (
+              <Card>
+                <h3 className="text-heading">Group Spending by Category</h3>
+                <BarList rows={charts.grpCatRows} color="#1E40AF" />
+              </Card>
+            )}
+
+            {charts.grpPmRows.length > 0 && (
+              <Card>
+                <h3 className="text-heading">Group Payment Methods</h3>
+                <BarList rows={charts.grpPmRows} color="#0A6F4C" />
+              </Card>
+            )}
+          </div>
+        )}
+
         {!groups.length ? (
           <Card>
             <EmptyState
@@ -419,114 +685,191 @@ export function MasterReport() {
           </Card>
         ) : (
           <div className="space-y-4">
-            {groups.map((grp) => (
-              <Card key={grp.id} className="space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-heading font-extrabold">{grp.name}</h3>
-                      <span className="rounded-full bg-sunk px-2.5 py-0.5 text-caption font-bold text-muted">
-                        {grp.group_type}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-label text-muted">
-                      {grp.member_count} members • {grp.period_bill_count} confirmed {grp.period_bill_count === 1 ? 'bill' : 'bills'} in {meta.period_label}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-label text-muted">Current Net Balance</p>
-                    <p
-                      className={cn(
-                        'text-title font-extrabold tabular-nums',
-                        grp.net_balance > 0.01 ? 'text-good' : grp.net_balance < -0.01 ? 'text-danger' : 'text-muted'
-                      )}
-                    >
-                      {grp.net_balance > 0.01
-                        ? `Get ${money(grp.net_balance)}`
-                        : grp.net_balance < -0.01
-                          ? `Owe ${money(Math.abs(grp.net_balance))}`
-                          : 'Paid up'}
-                    </p>
-                  </div>
-                </div>
+            {groups.map((grp) => {
+              const catTotals = new Map<string, number>();
+              for (const b of grp.bills) {
+                catTotals.set(b.category || 'General', (catTotals.get(b.category || 'General') || 0) + b.amount);
+              }
+              const grpBillCategories = Array.from(catTotals.entries())
+                .sort((a, b) => b[1] - a[1])
+                .map(([name, amount]) => ({
+                  name,
+                  amount,
+                  share: grp.period_total_spend > 0 ? amount / grp.period_total_spend : 0,
+                }));
 
-                <div className="grid grid-cols-3 gap-3 rounded-xl bg-sunk p-3 text-center">
-                  <div>
-                    <p className="text-caption text-muted">Period Group Total</p>
-                    <p className="text-body font-bold tabular-nums">{money(grp.period_total_spend)}</p>
-                  </div>
-                  <div>
-                    <p className="text-caption text-muted">You Paid</p>
-                    <p className="text-body font-bold tabular-nums">{money(grp.period_your_paid)}</p>
-                  </div>
-                  <div>
-                    <p className="text-caption text-muted">Your Share</p>
-                    <p className="text-body font-bold tabular-nums">{money(grp.period_your_share)}</p>
-                  </div>
-                </div>
+              const memberPaidTotal = grp.members.reduce((s, m) => s + Math.max(0, m.total_paid), 0);
+              const memberContribRows = [...grp.members]
+                .sort((a, b) => b.total_paid - a.total_paid)
+                .map((m) => ({
+                  name: m.name,
+                  amount: m.total_paid,
+                  share: memberPaidTotal > 0 ? m.total_paid / memberPaidTotal : 0,
+                }));
 
-                <div>
-                  <h4 className="mb-2 text-label font-bold text-ink">Member Balances</h4>
-                  <div className="divide-y divide-line">
-                    {grp.members.map((m) => (
-                      <div key={m.user_id} className="flex items-center justify-between py-2 text-body">
-                        <div>
-                          <span className="font-semibold">{m.name}</span>
-                          <span className="ml-2 text-label text-muted">
-                            Paid {money(m.total_paid)} • Share {money(m.total_share)}
-                          </span>
-                        </div>
-                        <span
-                          className={cn(
-                            'font-bold tabular-nums',
-                            m.net_balance > 0.01 ? 'text-good' : m.net_balance < -0.01 ? 'text-danger' : 'text-muted'
-                          )}
-                        >
-                          {m.net_balance > 0.01
-                            ? `+${money(m.net_balance)}`
-                            : m.net_balance < -0.01
-                              ? `-${money(Math.abs(m.net_balance))}`
-                              : 'Settled'}
+              return (
+                <Card key={grp.id} className="space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-heading font-extrabold">{grp.name}</h3>
+                        <span className="rounded-full bg-sunk px-2.5 py-0.5 text-caption font-bold text-muted">
+                          {grp.group_type}
                         </span>
                       </div>
-                    ))}
+                      <p className="mt-0.5 text-label text-muted">
+                        {grp.member_count} members • {grp.period_bill_count} confirmed {grp.period_bill_count === 1 ? 'bill' : 'bills'} in {meta.period_label}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-label text-muted">Current Net Balance</p>
+                      <p
+                        className={cn(
+                          'text-title font-extrabold tabular-nums',
+                          grp.net_balance > 0.01 ? 'text-good' : grp.net_balance < -0.01 ? 'text-danger' : 'text-muted'
+                        )}
+                      >
+                        {grp.net_balance > 0.01
+                          ? `Get ${money(grp.net_balance)}`
+                          : grp.net_balance < -0.01
+                            ? `Owe ${money(Math.abs(grp.net_balance))}`
+                            : 'Paid up'}
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                {grp.bills.length > 0 && (
+                  <div className="grid grid-cols-3 gap-3 rounded-xl bg-sunk p-3 text-center">
+                    <div>
+                      <p className="text-caption text-muted">Period Group Total</p>
+                      <p className="text-body font-bold tabular-nums">{money(grp.period_total_spend)}</p>
+                    </div>
+                    <div>
+                      <p className="text-caption text-muted">You Paid</p>
+                      <p className="text-body font-bold tabular-nums">{money(grp.period_your_paid)}</p>
+                    </div>
+                    <div>
+                      <p className="text-caption text-muted">Your Share</p>
+                      <p className="text-body font-bold tabular-nums">{money(grp.period_your_share)}</p>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div>
+                      <h4 className="mb-1 text-label font-bold text-ink">Member Contributions (Lifetime)</h4>
+                      {memberPaidTotal > 0 ? (
+                        <BarList rows={memberContribRows} color="#0A6F4C" />
+                      ) : (
+                        <p className="mt-2 text-label text-muted">No payments recorded in this group yet.</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <h4 className="mb-1 text-label font-bold text-ink">Group Categories ({meta.period_label})</h4>
+                      {grpBillCategories.length ? (
+                        <BarList rows={grpBillCategories} color="#1E40AF" />
+                      ) : (
+                        <p className="mt-2 text-label text-muted">No confirmed bills in {meta.period_label}.</p>
+                      )}
+                    </div>
+                  </div>
+
                   <div>
-                    <h4 className="mb-1 text-label font-bold text-ink">Bills in {meta.period_label}</h4>
-                    <div className="-mx-2 divide-y divide-line">
-                      {grp.bills.map((gb) => (
-                        <div key={gb.id} className="flex items-center justify-between gap-3 px-2 py-2 text-body">
-                          <div className="min-w-0">
-                            <p className="truncate font-semibold">{gb.title}</p>
-                            <p className="text-label text-muted">
-                              {niceDate(gb.date)} • Paid by {gb.paid_by} • {gb.payment_method}
-                            </p>
+                    <h4 className="mb-2 text-label font-bold text-ink">Member Net Balances</h4>
+                    <div className="divide-y divide-line">
+                      {grp.members.map((m, idx) => (
+                        <div key={m.user_id} className="flex items-center justify-between gap-3 py-2.5 text-body">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Avatar name={m.name} index={idx + 1} size={36} />
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold">{m.name}</p>
+                              <p className="text-label text-muted">
+                                Paid {money(m.total_paid)} • Share {money(m.total_share)}
+                              </p>
+                            </div>
                           </div>
-                          <div className="shrink-0 text-right tabular-nums">
-                            <p className="font-bold">{money(gb.amount)}</p>
-                            <p className="text-label text-muted">Your share: {money(gb.your_share)}</p>
-                          </div>
+                          <span
+                            className={cn(
+                              'shrink-0 font-bold tabular-nums',
+                              m.net_balance > 0.01 ? 'text-good' : m.net_balance < -0.01 ? 'text-danger' : 'text-muted'
+                            )}
+                          >
+                            {m.net_balance > 0.01
+                              ? `+${money(m.net_balance)}`
+                              : m.net_balance < -0.01
+                                ? `-${money(Math.abs(m.net_balance))}`
+                                : 'Settled'}
+                          </span>
                         </div>
                       ))}
                     </div>
                   </div>
-                )}
 
-                <div className="flex justify-end print:hidden">
-                  <Button
-                    size="md"
-                    variant="quiet"
-                    icon={FileText}
-                    onClick={() => go(`group/${grp.id}`)}
-                  >
-                    Open {grp.name}
-                  </Button>
-                </div>
-              </Card>
-            ))}
+                  {grp.debts.length > 0 && (
+                    <div>
+                      <h4 className="mb-2 text-label font-bold text-ink">Who Owes Whom</h4>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {grp.debts.map((d) => (
+                          <div
+                            key={`${d.from_user_id}-${d.to_user_id}`}
+                            className="flex items-center justify-between rounded-xl bg-sunk px-3 py-2.5 text-body"
+                          >
+                            <span className="min-w-0 truncate font-semibold">
+                              {d.from_name} -&gt; {d.to_name}
+                            </span>
+                            <b className="ml-2 shrink-0 tabular-nums text-danger">{money(d.amount)}</b>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {grp.bills.length > 0 && (
+                    <div>
+                      <h4 className="mb-1 text-label font-bold text-ink">Bills in {meta.period_label}</h4>
+                      <DataTable
+                        caption={`${grp.name} bills`}
+                        rows={grp.bills}
+                        cols={[
+                          { head: 'Bill', cell: (b) => b.title },
+                          { head: 'Paid by', cell: (b) => b.paid_by },
+                          { head: 'Date', cell: (b) => niceDate(b.date) },
+                          { head: 'Total', right: true, cell: (b) => money(b.amount) },
+                          { head: 'Your share', right: true, cell: (b) => money(b.your_share) },
+                        ]}
+                      />
+                    </div>
+                  )}
+
+                  {grp.settlements.length > 0 && (
+                    <div>
+                      <h4 className="mb-2 text-label font-bold text-ink">Settlements in {meta.period_label}</h4>
+                      <div className="divide-y divide-line">
+                        {grp.settlements.map((st) => (
+                          <div key={st.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-body">
+                            <span className="font-semibold">
+                              {st.payer} -&gt; {st.receiver}{' '}
+                              <span className="text-label font-normal text-muted">
+                                ({niceDate(st.date)} • {st.payment_method})
+                              </span>
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <Badge tone={st.status === 'confirmed' ? 'good' : 'warn'}>{st.status}</Badge>
+                              <b className="tabular-nums">{money(st.amount)}</b>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end print:hidden">
+                    <Button size="md" variant="quiet" icon={FileText} onClick={() => go(`group/${grp.id}`)}>
+                      Open {grp.name}
+                    </Button>
+                  </div>
+                </Card>
+              );
+            })}
           </div>
         )}
       </section>

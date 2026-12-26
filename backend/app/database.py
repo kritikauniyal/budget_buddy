@@ -46,7 +46,6 @@ try:
             "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "30")),
             "pool_timeout": int(os.getenv("DB_POOL_TIMEOUT", "15")),
         }
-    # Test connection with pool_recycle for cloud MySQL/TiDB idle connection limits
     temp_engine = create_engine(
         DATABASE_URL,
         connect_args=connect_args,
@@ -54,15 +53,17 @@ try:
         pool_recycle=280,
         **pool_kwargs,
     )
-    with temp_engine.connect() as conn:
-        pass
+    # In production, avoid blocking module import on a synchronous WAN handshake before $PORT binds
+    if not settings.is_production:
+        with temp_engine.connect() as conn:
+            pass
     engine = temp_engine
     db_target = DATABASE_URL.split("@")[-1].split("?")[0] if "@" in DATABASE_URL else "configured database"
-    print(f"[Database] Successfully connected to database: {db_target}")
+    print(f"[Database] Engine ready for database: {db_target}")
 except Exception as e:
     if settings.is_production:
         raise RuntimeError(
-            f"[Database] Fatal: Production database connection failed ({type(e).__name__}). Refusing SQLite fallback."
+            f"[Database] Fatal: Production database configuration failed ({type(e).__name__}). Refusing SQLite fallback."
         ) from None
     print(f"[Database] Notice: Configured database not reachable ({type(e).__name__}). Using SQLite (budget_buddy.db) fallback.")
     engine = create_engine(

@@ -1,5 +1,6 @@
 import os
 import logging
+import threading
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -36,161 +37,146 @@ STATIC_DIR = os.path.join(APP_DIR, "static")
 PROJECT_ROOT = os.path.dirname(os.path.dirname(APP_DIR))
 FRONTEND_DIST = os.path.join(PROJECT_ROOT, "frontend", "dist")
 
-# Create database tables automatically
-Base.metadata.create_all(bind=engine)
+_COMPOUND_INDEXES = [
+    ("expenses", "idx_expenses_user_date", "CREATE INDEX idx_expenses_user_date ON expenses (user_id, transaction_date)"),
+    ("incomes", "idx_incomes_user_date", "CREATE INDEX idx_incomes_user_date ON incomes (user_id, transaction_date)"),
+    ("group_expenses", "idx_ge_group_status_date", "CREATE INDEX idx_ge_group_status_date ON group_expenses (group_id, status, expense_date)"),
+    ("group_members", "idx_gm_user_status_group", "CREATE INDEX idx_gm_user_status_group ON group_members (user_id, status, group_id)"),
+    ("notifications", "idx_notif_user_read_created", "CREATE INDEX idx_notif_user_read_created ON notifications (user_id, is_read, created_at)"),
+    ("user_sessions", "idx_usess_user_revoked_exp", "CREATE INDEX idx_usess_user_revoked_exp ON user_sessions (user_id, is_revoked, expires_at)"),
+]
 
-# Ensure incremental columns exist on existing MySQL/SQLite tables safely
-try:
-    from sqlalchemy import inspect as sa_inspect, text as sa_text
-    _insp = sa_inspect(engine)
-    if "groups" in _insp.get_table_names():
-        _grp_cols = [c["name"] for c in _insp.get_columns("groups")]
-        with engine.connect() as _conn:
-            if "required_approvals" not in _grp_cols:
-                _conn.execute(sa_text("ALTER TABLE `groups` ADD COLUMN required_approvals INT NOT NULL DEFAULT 1"))
-            if "default_split_type" not in _grp_cols:
-                _conn.execute(sa_text("ALTER TABLE `groups` ADD COLUMN default_split_type VARCHAR(20) NOT NULL DEFAULT 'equal'"))
-            if "default_payment_method" not in _grp_cols:
-                _conn.execute(sa_text("ALTER TABLE `groups` ADD COLUMN default_payment_method VARCHAR(50) NOT NULL DEFAULT 'UPI'"))
-            _conn.commit()
-    if "notification_preferences" in _insp.get_table_names():
-        _np_cols = [c["name"] for c in _insp.get_columns("notification_preferences")]
-        with engine.connect() as _conn:
-            if "push_enabled" not in _np_cols:
-                _conn.execute(sa_text("ALTER TABLE notification_preferences ADD COLUMN push_enabled BOOLEAN NULL DEFAULT 1"))
-            if "whatsapp_enabled" not in _np_cols:
-                _conn.execute(sa_text("ALTER TABLE notification_preferences ADD COLUMN whatsapp_enabled BOOLEAN NULL DEFAULT 0"))
-            _conn.commit()
-    if "group_invitations" in _insp.get_table_names():
-        _inv_cols = [c["name"] for c in _insp.get_columns("group_invitations")]
-        if "invited_user_id" not in _inv_cols:
+_INCREMENTAL_COLUMNS: list[tuple[str, str, str]] = [
+    ("groups", "required_approvals", "ALTER TABLE `groups` ADD COLUMN required_approvals INT NOT NULL DEFAULT 1"),
+    ("groups", "default_split_type", "ALTER TABLE `groups` ADD COLUMN default_split_type VARCHAR(20) NOT NULL DEFAULT 'equal'"),
+    ("groups", "default_payment_method", "ALTER TABLE `groups` ADD COLUMN default_payment_method VARCHAR(50) NOT NULL DEFAULT 'UPI'"),
+    ("notification_preferences", "push_enabled", "ALTER TABLE notification_preferences ADD COLUMN push_enabled BOOLEAN NULL DEFAULT 1"),
+    ("notification_preferences", "whatsapp_enabled", "ALTER TABLE notification_preferences ADD COLUMN whatsapp_enabled BOOLEAN NULL DEFAULT 0"),
+    ("group_invitations", "invited_user_id", "ALTER TABLE group_invitations ADD COLUMN invited_user_id INT NULL"),
+    ("users", "google_sub", "ALTER TABLE users ADD COLUMN google_sub VARCHAR(255) NULL"),
+    ("users", "auth_provider", "ALTER TABLE users ADD COLUMN auth_provider VARCHAR(50) NULL DEFAULT 'local'"),
+    ("users", "welfare_reserve_amount", "ALTER TABLE users ADD COLUMN welfare_reserve_amount DECIMAL(12, 2) NULL DEFAULT 0"),
+    ("users", "welfare_reserve_enabled", "ALTER TABLE users ADD COLUMN welfare_reserve_enabled BOOLEAN NULL DEFAULT 0"),
+    ("users", "utm_source", "ALTER TABLE users ADD COLUMN utm_source VARCHAR(120) NULL"),
+    ("users", "utm_medium", "ALTER TABLE users ADD COLUMN utm_medium VARCHAR(120) NULL"),
+    ("users", "utm_campaign", "ALTER TABLE users ADD COLUMN utm_campaign VARCHAR(120) NULL"),
+    ("users", "referral_code", "ALTER TABLE users ADD COLUMN referral_code VARCHAR(80) NULL"),
+    ("users", "is_admin", "ALTER TABLE users ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT 0"),
+    ("group_expenses", "status", "ALTER TABLE group_expenses ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'confirmed'"),
+    ("group_expenses", "reported_by", "ALTER TABLE group_expenses ADD COLUMN reported_by INT NULL"),
+    ("group_expenses", "confirmed_by", "ALTER TABLE group_expenses ADD COLUMN confirmed_by INT NULL"),
+    ("group_expenses", "cancelled_by", "ALTER TABLE group_expenses ADD COLUMN cancelled_by INT NULL"),
+    ("group_expenses", "participant_ids_json", "ALTER TABLE group_expenses ADD COLUMN participant_ids_json TEXT NULL"),
+    ("group_expenses", "reported_at", "ALTER TABLE group_expenses ADD COLUMN reported_at DATETIME NULL"),
+    ("group_expenses", "confirmed_at", "ALTER TABLE group_expenses ADD COLUMN confirmed_at DATETIME NULL"),
+    ("group_expenses", "cancelled_at", "ALTER TABLE group_expenses ADD COLUMN cancelled_at DATETIME NULL"),
+    ("monthly_budgets", "start_date", "ALTER TABLE monthly_budgets ADD COLUMN start_date DATE NULL"),
+    ("monthly_budgets", "end_date", "ALTER TABLE monthly_budgets ADD COLUMN end_date DATE NULL"),
+    ("group_settlements", "payment_date", "ALTER TABLE group_settlements ADD COLUMN payment_date DATE NULL"),
+    ("group_settlements", "receipt_url", "ALTER TABLE group_settlements ADD COLUMN receipt_url VARCHAR(255) NULL"),
+    ("group_settlements", "status", "ALTER TABLE group_settlements ADD COLUMN status VARCHAR(20) NULL DEFAULT 'recorded'"),
+    ("group_settlements", "settlement_type", "ALTER TABLE group_settlements ADD COLUMN settlement_type VARCHAR(20) NULL DEFAULT 'full'"),
+    ("group_settlements", "remaining_balance_after", "ALTER TABLE group_settlements ADD COLUMN remaining_balance_after DECIMAL(12, 2) NULL"),
+    ("group_settlements", "created_by", "ALTER TABLE group_settlements ADD COLUMN created_by INT NULL"),
+    ("group_settlements", "confirmed_by", "ALTER TABLE group_settlements ADD COLUMN confirmed_by INT NULL"),
+    ("group_settlements", "confirmed_at", "ALTER TABLE group_settlements ADD COLUMN confirmed_at DATETIME NULL"),
+    ("group_settlements", "cancelled_by", "ALTER TABLE group_settlements ADD COLUMN cancelled_by INT NULL"),
+    ("group_settlements", "cancelled_at", "ALTER TABLE group_settlements ADD COLUMN cancelled_at DATETIME NULL"),
+    ("recurring_expenses", "scope", "ALTER TABLE recurring_expenses ADD COLUMN scope VARCHAR(20) NULL DEFAULT 'personal'"),
+    ("recurring_expenses", "group_id", "ALTER TABLE recurring_expenses ADD COLUMN group_id INT NULL"),
+    ("recurring_expenses", "payment_method", "ALTER TABLE recurring_expenses ADD COLUMN payment_method VARCHAR(50) NULL DEFAULT 'UPI'"),
+    ("recurring_expenses", "end_date", "ALTER TABLE recurring_expenses ADD COLUMN end_date DATE NULL"),
+    ("recurring_expenses", "status", "ALTER TABLE recurring_expenses ADD COLUMN status VARCHAR(20) NULL DEFAULT 'active'"),
+    ("recurring_expenses", "last_run_at", "ALTER TABLE recurring_expenses ADD COLUMN last_run_at DATETIME NULL"),
+    ("notifications", "dedupe_key", "ALTER TABLE notifications ADD COLUMN dedupe_key VARCHAR(120) NULL"),
+]
+
+
+def _ensure_schema_initialized() -> None:
+    """Safely creates missing tables/columns/indexes using batched metadata inspection."""
+    log = logging.getLogger("finmate.startup")
+    try:
+        from sqlalchemy import inspect as sa_inspect, text as sa_text
+
+        is_sqlite = "sqlite" in str(engine.url).lower()
+        if is_sqlite:
+            Base.metadata.create_all(bind=engine)
+            _insp = sa_inspect(engine)
+            existing_tables = set(_insp.get_table_names())
+            cols_by_table = {
+                tbl: {c["name"] for c in _insp.get_columns(tbl)}
+                for tbl in {t for t, _, _ in _INCREMENTAL_COLUMNS}
+                if tbl in existing_tables
+            }
+            idx_by_table = {
+                tbl: {ix["name"] for ix in _insp.get_indexes(tbl)}
+                for tbl in {t for t, _, _ in _COMPOUND_INDEXES}
+                if tbl in existing_tables
+            }
+            ge_amount_nullable = True
+        else:
             with engine.connect() as _conn:
-                _conn.execute(sa_text("ALTER TABLE group_invitations ADD COLUMN invited_user_id INT NULL"))
-                _conn.commit()
-    if "users" in _insp.get_table_names():
-        _user_cols = [c["name"] for c in _insp.get_columns("users")]
-        with engine.connect() as _conn:
-            if "google_sub" not in _user_cols:
-                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN google_sub VARCHAR(255) NULL"))
-            if "auth_provider" not in _user_cols:
-                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(50) NULL DEFAULT 'local'"))
-            if "welfare_reserve_amount" not in _user_cols:
-                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN welfare_reserve_amount DECIMAL(12, 2) NULL DEFAULT 0"))
-            if "welfare_reserve_enabled" not in _user_cols:
-                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN welfare_reserve_enabled BOOLEAN NULL DEFAULT 0"))
-            if "utm_source" not in _user_cols:
-                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN utm_source VARCHAR(120) NULL"))
-            if "utm_medium" not in _user_cols:
-                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN utm_medium VARCHAR(120) NULL"))
-            if "utm_campaign" not in _user_cols:
-                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN utm_campaign VARCHAR(120) NULL"))
-            if "referral_code" not in _user_cols:
-                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN referral_code VARCHAR(80) NULL"))
-            if "is_admin" not in _user_cols:
-                _conn.execute(sa_text("ALTER TABLE users ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT 0"))
-            _conn.commit()
-    if "group_expenses" in _insp.get_table_names():
-        _ge_cols = [c["name"] for c in _insp.get_columns("group_expenses")]
-        with engine.connect() as _conn:
-            try:
-                _conn.execute(sa_text("ALTER TABLE group_expenses MODIFY COLUMN amount DECIMAL(12, 2) NULL"))
-            except Exception:
-                pass
-            if "status" not in _ge_cols:
-                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'confirmed'"))
-            if "reported_by" not in _ge_cols:
-                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN reported_by INT NULL"))
-            if "confirmed_by" not in _ge_cols:
-                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN confirmed_by INT NULL"))
-            if "cancelled_by" not in _ge_cols:
-                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN cancelled_by INT NULL"))
-            if "participant_ids_json" not in _ge_cols:
-                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN participant_ids_json TEXT NULL"))
-            if "reported_at" not in _ge_cols:
-                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN reported_at DATETIME NULL"))
-            if "confirmed_at" not in _ge_cols:
-                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN confirmed_at DATETIME NULL"))
-            if "cancelled_at" not in _ge_cols:
-                _conn.execute(sa_text("ALTER TABLE group_expenses ADD COLUMN cancelled_at DATETIME NULL"))
-            _conn.execute(sa_text("UPDATE group_expenses SET status = 'confirmed' WHERE status IS NULL OR status = ''"))
-            _conn.execute(sa_text("UPDATE group_expenses SET reported_by = paid_by WHERE reported_by IS NULL"))
-            _conn.commit()
-    if "monthly_budgets" in _insp.get_table_names():
-        _mb_cols = [c["name"] for c in _insp.get_columns("monthly_budgets")]
-        with engine.connect() as _conn:
-            if "start_date" not in _mb_cols:
-                _conn.execute(sa_text("ALTER TABLE monthly_budgets ADD COLUMN start_date DATE NULL"))
-            if "end_date" not in _mb_cols:
-                _conn.execute(sa_text("ALTER TABLE monthly_budgets ADD COLUMN end_date DATE NULL"))
-            _conn.commit()
-    if "group_settlements" in _insp.get_table_names():
-        _gs_cols = [c["name"] for c in _insp.get_columns("group_settlements")]
-        with engine.connect() as _conn:
-            if "payment_date" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN payment_date DATE NULL"))
-            if "receipt_url" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN receipt_url VARCHAR(255) NULL"))
-            if "status" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN status VARCHAR(20) NULL DEFAULT 'recorded'"))
-            if "settlement_type" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN settlement_type VARCHAR(20) NULL DEFAULT 'full'"))
-            if "remaining_balance_after" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN remaining_balance_after DECIMAL(12, 2) NULL"))
-            if "created_by" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN created_by INT NULL"))
-            if "confirmed_by" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN confirmed_by INT NULL"))
-            if "confirmed_at" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN confirmed_at DATETIME NULL"))
-            if "cancelled_by" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN cancelled_by INT NULL"))
-            if "cancelled_at" not in _gs_cols:
-                _conn.execute(sa_text("ALTER TABLE group_settlements ADD COLUMN cancelled_at DATETIME NULL"))
-            _conn.commit()
-    if "recurring_expenses" in _insp.get_table_names():
-        _rec_cols = [c["name"] for c in _insp.get_columns("recurring_expenses")]
-        with engine.connect() as _conn:
-            if "scope" not in _rec_cols:
-                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN scope VARCHAR(20) NULL DEFAULT 'personal'"))
-            if "group_id" not in _rec_cols:
-                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN group_id INT NULL"))
-            if "payment_method" not in _rec_cols:
-                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN payment_method VARCHAR(50) NULL DEFAULT 'UPI'"))
-            if "end_date" not in _rec_cols:
-                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN end_date DATE NULL"))
-            if "status" not in _rec_cols:
-                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN status VARCHAR(20) NULL DEFAULT 'active'"))
-            if "last_run_at" not in _rec_cols:
-                _conn.execute(sa_text("ALTER TABLE recurring_expenses ADD COLUMN last_run_at DATETIME NULL"))
-            _conn.commit()
-    if "notifications" in _insp.get_table_names():
-        _n_cols = [c["name"] for c in _insp.get_columns("notifications")]
-        if "dedupe_key" not in _n_cols:
+                col_rows = _conn.execute(
+                    sa_text(
+                        "SELECT TABLE_NAME, COLUMN_NAME, IS_NULLABLE "
+                        "FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE()"
+                    )
+                ).all()
+                idx_rows = _conn.execute(
+                    sa_text(
+                        "SELECT TABLE_NAME, INDEX_NAME "
+                        "FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE()"
+                    )
+                ).all()
+
+            cols_by_table: dict[str, set[str]] = {}
+            ge_amount_nullable = True
+            for tbl_name, col_name, is_null in col_rows:
+                cols_by_table.setdefault(tbl_name, set()).add(col_name)
+                if tbl_name == "group_expenses" and col_name == "amount" and str(is_null).upper() == "NO":
+                    ge_amount_nullable = False
+
+            existing_tables = set(cols_by_table.keys())
+            missing_tables = [t for t in Base.metadata.tables.keys() if t not in existing_tables]
+            if missing_tables:
+                Base.metadata.create_all(bind=engine)
+                for mt in missing_tables:
+                    existing_tables.add(mt)
+
+            idx_by_table: dict[str, set[str]] = {}
+            for tbl_name, idx_name in idx_rows:
+                idx_by_table.setdefault(tbl_name, set()).add(idx_name)
+
+        pending_ddl: list[str] = []
+        ge_cols_missing = False
+        for tbl, col, ddl in _INCREMENTAL_COLUMNS:
+            if tbl in existing_tables and col not in cols_by_table.get(tbl, set()):
+                pending_ddl.append(ddl)
+                if tbl == "group_expenses" and col in ("status", "reported_by"):
+                    ge_cols_missing = True
+        if not ge_amount_nullable:
+            pending_ddl.append("ALTER TABLE group_expenses MODIFY COLUMN amount DECIMAL(12, 2) NULL")
+        if ge_cols_missing:
+            pending_ddl.append("UPDATE group_expenses SET status = 'confirmed' WHERE status IS NULL OR status = ''")
+            pending_ddl.append("UPDATE group_expenses SET reported_by = paid_by WHERE reported_by IS NULL")
+        for tbl, idx_name, ddl in _COMPOUND_INDEXES:
+            if tbl in existing_tables and idx_name not in idx_by_table.get(tbl, set()):
+                pending_ddl.append(ddl)
+
+        if pending_ddl:
             with engine.connect() as _conn:
-                _conn.execute(sa_text("ALTER TABLE notifications ADD COLUMN dedupe_key VARCHAR(120) NULL"))
-                _conn.commit()
-    # High-concurrency compound indexes for dashboard, reports, groups, inbox & active sessions
-    _compound_indexes = [
-        ("expenses", "idx_expenses_user_date", "CREATE INDEX idx_expenses_user_date ON expenses (user_id, transaction_date)"),
-        ("incomes", "idx_incomes_user_date", "CREATE INDEX idx_incomes_user_date ON incomes (user_id, transaction_date)"),
-        ("group_expenses", "idx_ge_group_status_date", "CREATE INDEX idx_ge_group_status_date ON group_expenses (group_id, status, expense_date)"),
-        ("group_members", "idx_gm_user_status_group", "CREATE INDEX idx_gm_user_status_group ON group_members (user_id, status, group_id)"),
-        ("notifications", "idx_notif_user_read_created", "CREATE INDEX idx_notif_user_read_created ON notifications (user_id, is_read, created_at)"),
-        ("user_sessions", "idx_usess_user_revoked_exp", "CREATE INDEX idx_usess_user_revoked_exp ON user_sessions (user_id, is_revoked, expires_at)"),
-    ]
-    _existing_tables = set(_insp.get_table_names())
-    with engine.connect() as _conn:
-        for _tbl, _idx_name, _ddl in _compound_indexes:
-            if _tbl in _existing_tables:
-                _existing_idx = {ix["name"] for ix in _insp.get_indexes(_tbl)}
-                if _idx_name not in _existing_idx:
+                for stmt in pending_ddl:
                     try:
-                        _conn.execute(sa_text(_ddl))
-                        _conn.commit()
+                        _conn.execute(sa_text(stmt))
                     except Exception:
                         pass
-except Exception as _mig_err:
-    logging.getLogger("finmate.startup").warning("Startup schema migration check notice: %s", type(_mig_err).__name__)
+                _conn.commit()
+    except Exception as _mig_err:
+        log.warning("Startup schema migration check notice: %s", type(_mig_err).__name__)
+
+
+if "sqlite" in str(engine.url).lower():
+    _ensure_schema_initialized()
 
 from app.services.pending_reminders import start_reminder_scheduler, stop_reminder_scheduler
 
@@ -198,6 +184,12 @@ from app.services.pending_reminders import start_reminder_scheduler, stop_remind
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings.validate_production_config()
+    if "sqlite" not in str(engine.url).lower():
+        threading.Thread(
+            target=_ensure_schema_initialized,
+            name="finmate-schema-init",
+            daemon=True,
+        ).start()
     start_reminder_scheduler()
     try:
         yield

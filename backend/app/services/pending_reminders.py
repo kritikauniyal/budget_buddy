@@ -238,6 +238,9 @@ def process_due_pending_reminders(
 
 def _scheduler_loop(stop_event: threading.Event):
     poll_secs = max(10, int(settings.PENDING_REMINDER_POLL_SECONDS or 60))
+    # Let uvicorn bind $PORT before starting periodic background DB cycles
+    if stop_event.wait(5):
+        return
     while not stop_event.is_set():
         db = SessionLocal()
         try:

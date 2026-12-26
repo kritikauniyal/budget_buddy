@@ -1,5 +1,5 @@
 import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -61,6 +61,16 @@ def get_incomes(
     return results
 
 
+def _validate_positive_income_amount(raw_amount) -> Decimal:
+    try:
+        dec = Decimal(str(raw_amount))
+    except (InvalidOperation, ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Enter a valid income amount.")
+    if not dec.is_finite() or dec <= Decimal("0.00"):
+        raise HTTPException(status_code=400, detail="Income amount must be greater than zero.")
+    return dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 @router.post("", response_model=IncomeOut)
 def create_income(
     item: IncomeCreate,
@@ -68,6 +78,7 @@ def create_income(
     db: Session = Depends(get_db)
 ):
     user = current_user
+    clean_amount = _validate_positive_income_amount(item.amount)
 
     # Resolve category
     category = None
@@ -91,7 +102,7 @@ def create_income(
     new_income = Income(
         user_id=user.id,
         category_id=category.id if category else None,
-        amount=item.amount,
+        amount=clean_amount,
         description=item.description or (category.name if category else "Income"),
         transaction_date=tx_date
     )
@@ -164,8 +175,8 @@ def update_income(
         if category:
             inc.category_id = category.id
 
-    if item.amount:
-        inc.amount = item.amount
+    if item.amount is not None:
+        inc.amount = _validate_positive_income_amount(item.amount)
     if item.description:
         inc.description = item.description
     if item.transaction_date:

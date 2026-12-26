@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies.auth import get_current_user
+from app.dependencies.auth import get_current_user, require_registered_user
 from app.models.models import (
     Expense,
     Group,
@@ -323,7 +323,7 @@ class WelfareUpdate(BaseModel):
 
 
 @router.get("/welfare")
-def get_welfare_guardrail(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_welfare_guardrail(current_user: User = Depends(require_registered_user), db: Session = Depends(get_db)):
     today = get_configured_today()
     budget = (
         db.query(MonthlyBudget)
@@ -361,7 +361,7 @@ def get_welfare_guardrail(current_user: User = Depends(get_current_user), db: Se
 @router.put("/welfare")
 def update_welfare_guardrail(
     payload: WelfareUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db),
 ):
     reserve = _nonneg_amount(payload.reserve_amount)
@@ -378,7 +378,7 @@ def update_welfare_guardrail(
 # =====================================================================
 
 @router.get("/activation")
-def get_activation_milestones(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_activation_milestones(current_user: User = Depends(require_registered_user), db: Session = Depends(get_db)):
     has_expense = db.query(Expense.id).filter(Expense.user_id == current_user.id).first() is not None
     has_group = db.query(GroupMember.id).filter(GroupMember.user_id == current_user.id, GroupMember.status == "active").first() is not None
     has_budget = db.query(MonthlyBudget.id).filter(MonthlyBudget.user_id == current_user.id).first() is not None

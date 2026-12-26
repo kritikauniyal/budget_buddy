@@ -1,7 +1,8 @@
 import os
 import uuid
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
+from app.services.rate_limiter import enforce_rate_limit
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -90,6 +91,7 @@ def delete_attachment_if_unreferenced(db: Session, receipt_url: Optional[str]):
 
 @router.post("/receipt")
 async def upload_receipt(
+    request: Request,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -98,6 +100,7 @@ async def upload_receipt(
     Securely uploads an expense or settlement receipt/proof (image or PDF) and saves metadata in MySQL.
     Validates extension, file signature bytes, and non-empty 10 MB size limit.
     """
+    enforce_rate_limit(request, "upload_receipt", max_requests=25, window_seconds=60)
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file selected")
 
@@ -258,7 +261,7 @@ def delete_receipt_attachment(
     """Removes an unlinked or owned receipt attachment from MySQL and disk storage."""
     clean_filename = os.path.basename(filename)
     allowed, att = _can_user_access_attachment(db, current_user, clean_filename)
-    if not allowed or (att and att.uploaded_by != current_user.id):
+    if not allowed or (att and att.uploaded_by != current_user.id) or (att is None and not clean_filename.startswith(f"receipt_{current_user.id}_")):
         raise HTTPException(status_code=403, detail="You are not authorized to remove this receipt")
 
     canonical_url = f"/api/upload/receipts/{clean_filename}"

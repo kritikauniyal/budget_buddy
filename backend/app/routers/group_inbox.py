@@ -341,6 +341,8 @@ def submit_to_inbox(
 ):
     if not item.group_id:
         raise HTTPException(status_code=400, detail="Group ID is required to submit a group expense.")
+    if not item.amount.is_finite() or item.amount <= Decimal("0"):
+        raise HTTPException(status_code=400, detail="Expense amount must be greater than zero.")
 
     mem = db.query(GroupMember).filter(
         GroupMember.group_id == item.group_id,

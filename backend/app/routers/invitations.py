@@ -28,6 +28,7 @@ from app.schemas.schemas import (
 )
 from app.dependencies.auth import get_current_user, get_optional_current_user
 from app.services.activity_service import create_notification_if_enabled, log_user_activity
+from app.services.rate_limiter import enforce_rate_limit
 from app.utils.security import (
     create_access_token,
     hash_password,
@@ -388,9 +389,27 @@ def create_guest_restore_link(
     return inv_out
 
 
+def _mask_contact_email(email: Optional[str]) -> Optional[str]:
+    if not email or "@" not in email:
+        return email
+    local, domain = email.split("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
+
+
+def _mask_contact_phone(phone: Optional[str]) -> Optional[str]:
+    if not phone:
+        return None
+    digits = phone.strip()
+    if len(digits) <= 4:
+        return "***"
+    return f"{'*' * max(2, len(digits) - 4)}{digits[-4:]}"
+
+
 @router.get("/group/{group_id}/eligible-friends", response_model=List[EligibleFriendOut])
 def get_eligible_friends_to_invite(
     group_id: int,
+    request: Request,
     search: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -399,6 +418,7 @@ def get_eligible_friends_to_invite(
     Returns actual registered users who can be invited to the group.
     Strictly excludes current user, existing active members, pending invitations, and guest accounts.
     """
+    enforce_rate_limit(request, "eligible_friends", max_requests=30, window_seconds=60)
     mem = db.query(GroupMember).filter(
         GroupMember.group_id == group_id,
         GroupMember.user_id == current_user.id,
@@ -440,7 +460,7 @@ def get_eligible_friends_to_invite(
             (User.phone.ilike(term))
         )
 
-    users = query.order_by(User.full_name.asc()).limit(50).all()
+    users = query.order_by(User.full_name.asc()).limit(20).all()
 
     results = []
     for u in users:
@@ -455,8 +475,8 @@ def get_eligible_friends_to_invite(
         results.append(EligibleFriendOut(
             id=u.id,
             full_name=u.full_name,
-            email=u.email,
-            phone=u.phone,
+            email=_mask_contact_email(u.email),
+            phone=_mask_contact_phone(u.phone),
             avatar_url=u.avatar_url if hasattr(u, "avatar_url") else None,
             initials=initials
         ))
@@ -675,6 +695,7 @@ def inspect_invitation(
     Validates invitation token and returns dynamic group + inviter + invited user preview
     without exposing sensitive credentials or password hashes.
     """
+    enforce_rate_limit(request, "invite_inspect", max_requests=30, window_seconds=60)
     inv = db.query(GroupInvitation).filter(
         GroupInvitation.token == token.strip()
     ).first()
@@ -1095,6 +1116,7 @@ def restore_guest_session(
     Restores an expired guest session securely using the guest's Recovery Code
     without exposing account details or allowing account enumeration.
     """
+    enforce_rate_limit(request, "guest_restore", max_requests=10, window_seconds=60)
     code = (body.recovery_code or "").strip().upper()
     if len(code) < 6:
         raise HTTPException(status_code=400, detail="Please enter a valid guest recovery code.")

@@ -30,8 +30,12 @@ def get_categories(
 ):
     user = current_user
 
-    expense_cats = db.query(ExpenseCategory).all()
-    income_cats = db.query(IncomeCategory).all()
+    expense_cats = db.query(ExpenseCategory).filter(
+        (ExpenseCategory.user_id == user.id) | (ExpenseCategory.user_id.is_(None))
+    ).all()
+    income_cats = db.query(IncomeCategory).filter(
+        (IncomeCategory.user_id == user.id) | (IncomeCategory.user_id.is_(None))
+    ).all()
 
     # Calculate total spent for each expense category
     user_expenses = db.query(Expense).filter(Expense.user_id == user.id).all()
@@ -74,15 +78,18 @@ def create_category(
     db: Session = Depends(get_db)
 ):
     user = current_user
+    clean_name = (item.name or "").strip()
+    if not clean_name or len(clean_name) > 60:
+        raise HTTPException(status_code=400, detail="Category name must be between 1 and 60 characters.")
 
     if item.type == "income":
-        cat = IncomeCategory(user_id=user.id, name=item.name.strip(), icon=item.icon or "💰", color=item.color or "#22B8A0")
+        cat = IncomeCategory(user_id=user.id, name=clean_name, icon=(item.icon or "💰")[:16], color=(item.color or "#22B8A0")[:20])
         db.add(cat)
         db.commit()
         db.refresh(cat)
         return CategoryOut(id=cat.id, name=cat.name, icon=cat.icon, color=cat.color, type="income", total_spent=0.0)
     else:
-        cat = ExpenseCategory(user_id=user.id, name=item.name.strip(), icon=item.icon or "💳", color=item.color or "#7557E8")
+        cat = ExpenseCategory(user_id=user.id, name=clean_name, icon=(item.icon or "💳")[:16], color=(item.color or "#7557E8")[:20])
         db.add(cat)
         db.commit()
         db.refresh(cat)
@@ -99,25 +106,29 @@ def delete_category(
     user = current_user
 
     if type == "expense":
-        # Check if category is being used by existing expenses
-        in_use = db.query(Expense).filter(Expense.category_id == category_id).first()
-        if in_use:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot delete category that is currently linked to existing transactions."
-            )
         cat = db.query(ExpenseCategory).filter(ExpenseCategory.id == category_id).first()
-    else:
-        in_use = db.query(Income).filter(Income.category_id == category_id).first()
+        if not cat:
+            raise HTTPException(status_code=404, detail="Category not found")
+        if cat.user_id != user.id:
+            raise HTTPException(status_code=403, detail="You can only delete your own custom categories.")
+        in_use = db.query(Expense).filter(Expense.category_id == category_id, Expense.user_id == user.id).first()
         if in_use:
             raise HTTPException(
                 status_code=400,
-                detail="Cannot delete category that is currently linked to existing transactions."
+                detail="Cannot delete category that is currently linked to your existing transactions."
             )
+    else:
         cat = db.query(IncomeCategory).filter(IncomeCategory.id == category_id).first()
-
-    if not cat:
-        raise HTTPException(status_code=404, detail="Category not found")
+        if not cat:
+            raise HTTPException(status_code=404, detail="Category not found")
+        if cat.user_id != user.id:
+            raise HTTPException(status_code=403, detail="You can only delete your own custom categories.")
+        in_use = db.query(Income).filter(Income.category_id == category_id, Income.user_id == user.id).first()
+        if in_use:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot delete category that is currently linked to your existing transactions."
+            )
 
     db.delete(cat)
     db.commit()

@@ -300,7 +300,9 @@ def update_expense(
         if category:
             exp.category_id = category.id
 
-    if item.amount and item.amount > 0:
+    if item.amount is not None:
+        if not item.amount.is_finite() or item.amount <= Decimal("0"):
+            raise HTTPException(status_code=400, detail="Expense amount must be greater than zero.")
         exp.amount = item.amount
     if item.description is not None:
         exp.description = item.description

@@ -750,6 +750,17 @@ def _build_summary_rows(data: FullReportData, cur_code: str, cur_prefix: str) ->
     return rows
 
 
+def _csv_safe(val: Any) -> Any:
+    """Neutralizes spreadsheet formula injection (CWE-1236) on untrusted text cells."""
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{val}"
+    return val
+
+
+def _csv_row(values: List[Any]) -> List[Any]:
+    return [_csv_safe(v) for v in values]
+
+
 @router.get("/export/csv")
 def export_csv(
     period: str = "this_month",
@@ -773,33 +784,33 @@ def export_csv(
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["FINMATE - FINANCIAL REPORT (Smart Finance. Better Living.)"])
-    writer.writerow(["Prepared For", current_user.full_name])
+    writer.writerow(_csv_row(["Prepared For", current_user.full_name]))
     writer.writerow(["Mode", data.summary.mode.title()])
     writer.writerow(["Date Range", f"{data.summary.start_date} to {data.summary.end_date}"])
-    writer.writerow(["Filters", filters_str])
+    writer.writerow(_csv_row(["Filters", filters_str]))
     writer.writerow(["Generated At", gen_ts])
     writer.writerow([])
 
     writer.writerow(["FINANCIAL SUMMARY"])
     for label, raw_val, _ in _build_summary_rows(data, cur_code, cur_prefix):
-        writer.writerow([label, raw_val])
+        writer.writerow(_csv_row([label, raw_val]))
     writer.writerow([])
 
     writer.writerow(["CATEGORY BREAKDOWN"])
     if data.summary.mode == "combined":
         writer.writerow(["Category", f"Personal ({cur_code})", f"Group Share ({cur_code})", f"Total ({cur_code})", "Share (%)"])
         for c in data.category_breakdown:
-            writer.writerow([c.category, c.personal_amount, c.group_share_amount, c.amount, c.percentage])
+            writer.writerow(_csv_row([c.category, c.personal_amount, c.group_share_amount, c.amount, c.percentage]))
     else:
         writer.writerow(["Category", f"Amount ({cur_code})", "Share (%)"])
         for c in data.category_breakdown:
-            writer.writerow([c.category, c.amount, c.percentage])
+            writer.writerow(_csv_row([c.category, c.amount, c.percentage]))
     writer.writerow([])
 
     writer.writerow(["PAYMENT METHOD BREAKDOWN"])
     writer.writerow(["Payment Method", "Transactions", f"Amount ({cur_code})", "Share (%)"])
     for pm in data.payment_method_breakdown:
-        writer.writerow([pm.payment_method, pm.count, pm.amount, pm.percentage])
+        writer.writerow(_csv_row([pm.payment_method, pm.count, pm.amount, pm.percentage]))
     writer.writerow([])
 
     if data.budget_performance and data.budget_performance.get("has_budget"):
@@ -808,34 +819,34 @@ def export_csv(
         writer.writerow(["Scope", f"Budgeted ({cur_code})", f"Spent ({cur_code})", f"Remaining ({cur_code})", "Used (%)", "Status"])
         ov = bp.get("overall")
         if ov:
-            writer.writerow(["Overall Monthly Budget", ov["budgeted"], ov["spent"], ov["remaining"], ov["utilization_pct"], ov["status"]])
+            writer.writerow(_csv_row(["Overall Monthly Budget", ov["budgeted"], ov["spent"], ov["remaining"], ov["utilization_pct"], ov["status"]]))
         for cb in bp.get("categories", []):
-            writer.writerow([cb["category_name"], cb["budgeted"], cb["spent"], cb["remaining"], cb["utilization_pct"], cb["status"]])
+            writer.writerow(_csv_row([cb["category_name"], cb["budgeted"], cb["spent"], cb["remaining"], cb["utilization_pct"], cb["status"]]))
         writer.writerow([])
 
     if data.summary.mode != "groups":
         writer.writerow(["INCOME TRANSACTIONS"])
         writer.writerow(["ID", "Date", "Description", "Category", f"Amount ({cur_code})"])
         for i in data.incomes:
-            writer.writerow([i["id"], i["date"], i["description"], i["category"], i["amount"]])
+            writer.writerow(_csv_row([i["id"], i["date"], i["description"], i["category"], i["amount"]]))
         writer.writerow([])
 
     writer.writerow(["EXPENSE TRANSACTIONS"])
     writer.writerow(["ID", "Date", "Scope", "Description", "Category", "Payment Method", f"Amount ({cur_code})"])
     for e in data.expenses:
-        writer.writerow([e["id"], e["date"], e.get("scope", "personal"), e["description"], e["category"], e["payment_method"], e["amount"]])
+        writer.writerow(_csv_row([e["id"], e["date"], e.get("scope", "personal"), e["description"], e["category"], e["payment_method"], e["amount"]]))
 
     if data.group_analytics:
         writer.writerow([])
         writer.writerow(["GROUP MEMBER CONTRIBUTIONS"])
         writer.writerow(["Member", f"Total Paid ({cur_code})", f"Total Share ({cur_code})", f"Net Balance ({cur_code})"])
         for mc in data.group_analytics.get("member_contributions", []):
-            writer.writerow([mc["name"], mc["total_paid"], mc["total_share"], mc["net_balance"]])
+            writer.writerow(_csv_row([mc["name"], mc["total_paid"], mc["total_share"], mc["net_balance"]]))
         writer.writerow([])
         writer.writerow(["SETTLEMENT HISTORY"])
         writer.writerow(["Date", "Group", "Payer", "Receiver", "Method", "Status", f"Amount ({cur_code})"])
         for st_row in data.group_analytics.get("settlements", []):
-            writer.writerow([st_row["payment_date"], st_row["group_name"], st_row["payer_name"], st_row["receiver_name"], st_row["payment_method"], st_row["status"], st_row["amount"]])
+            writer.writerow(_csv_row([st_row["payment_date"], st_row["group_name"], st_row["payer_name"], st_row["receiver_name"], st_row["payment_method"], st_row["status"], st_row["amount"]]))
 
     output.seek(0)
     filename = f"finmate_{data.summary.mode}_report_{data.summary.start_date}_{data.summary.end_date}.csv"
@@ -906,17 +917,17 @@ def export_excel(
     ws_sum.append(["FinMate — Financial Report", "Smart Finance. Better Living."])
     ws_sum["A1"].font = Font(bold=True, size=14, color="172554")
     ws_sum["B1"].font = Font(italic=True, size=10, color="0D9488")
-    ws_sum.append(["Prepared For", current_user.full_name])
+    ws_sum.append(_csv_row(["Prepared For", current_user.full_name]))
     ws_sum.append(["Report Mode", data.summary.mode.title()])
     ws_sum.append(["Date Range", f"{data.summary.start_date} to {data.summary.end_date}"])
-    ws_sum.append(["Active Filters", filters_str])
+    ws_sum.append(_csv_row(["Active Filters", filters_str]))
     ws_sum.append(["Generated At", gen_ts])
     ws_sum.append([])
 
     ws_sum.append(["Executive Summary", f"Value ({cur_code})"])
     _style_header(ws_sum[ws_sum.max_row])
     for label, raw_val, _ in _build_summary_rows(data, cur_code, cur_prefix):
-        ws_sum.append([label, raw_val])
+        ws_sum.append(_csv_row([label, raw_val]))
         r = ws_sum[ws_sum.max_row]
         r[0].font = bold_font
         r[0].border = thin_border
@@ -932,18 +943,18 @@ def export_excel(
     _style_header(ws_sum[ws_sum.max_row], teal_fill)
     for c in data.category_breakdown:
         if data.summary.mode == "combined":
-            ws_sum.append([c.category, c.personal_amount, c.group_share_amount, c.amount, c.percentage])
+            ws_sum.append(_csv_row([c.category, c.personal_amount, c.group_share_amount, c.amount, c.percentage]))
             for idx in (1, 2, 3):
                 ws_sum[ws_sum.max_row][idx].number_format = "#,##0.00"
         else:
-            ws_sum.append([c.category, c.amount, c.percentage])
+            ws_sum.append(_csv_row([c.category, c.amount, c.percentage]))
             ws_sum[ws_sum.max_row][1].number_format = "#,##0.00"
 
     ws_sum.append([])
     ws_sum.append(["Payment Method", "Count", f"Amount ({cur_code})", "Share (%)"])
     _style_header(ws_sum[ws_sum.max_row])
     for pm in data.payment_method_breakdown:
-        ws_sum.append([pm.payment_method, pm.count, pm.amount, pm.percentage])
+        ws_sum.append(_csv_row([pm.payment_method, pm.count, pm.amount, pm.percentage]))
         ws_sum[ws_sum.max_row][2].number_format = "#,##0.00"
     _excel_auto_fit(ws_sum)
 
@@ -956,7 +967,7 @@ def export_excel(
     _style_header(ws_tx[1])
     for i, e in enumerate(data.expenses):
         if data.summary.mode == "groups":
-            ws_tx.append([
+            ws_tx.append(_csv_row([
                 e["date"],
                 e["description"],
                 e["category"],
@@ -964,11 +975,11 @@ def export_excel(
                 e["payment_method"],
                 e["amount"],
                 e.get("my_share", 0.0),
-            ])
+            ]))
             ws_tx[ws_tx.max_row][5].number_format = "#,##0.00"
             ws_tx[ws_tx.max_row][6].number_format = "#,##0.00"
         else:
-            ws_tx.append([e["date"], e.get("scope", "personal"), e["description"], e["category"], e["payment_method"], e["amount"]])
+            ws_tx.append(_csv_row([e["date"], e.get("scope", "personal"), e["description"], e["category"], e["payment_method"], e["amount"]]))
             ws_tx[ws_tx.max_row][5].number_format = "#,##0.00"
         if i % 2 == 1:
             for cell in ws_tx[ws_tx.max_row]:
@@ -981,7 +992,7 @@ def export_excel(
         ws_inc.append(["Date", "Description", "Category", f"Amount ({cur_code})"])
         _style_header(ws_inc[1], teal_fill)
         for inc in data.incomes:
-            ws_inc.append([inc["date"], inc["description"], inc["category"], inc["amount"]])
+            ws_inc.append(_csv_row([inc["date"], inc["description"], inc["category"], inc["amount"]]))
             ws_inc[ws_inc.max_row][3].number_format = "#,##0.00"
         _excel_auto_fit(ws_inc)
 
@@ -995,11 +1006,11 @@ def export_excel(
         _style_header(ws_bdg[2])
         ov = bp.get("overall")
         if ov:
-            ws_bdg.append(["Overall Monthly Budget", ov["budgeted"], ov["spent"], ov["remaining"], ov["utilization_pct"], ov["status"]])
+            ws_bdg.append(_csv_row(["Overall Monthly Budget", ov["budgeted"], ov["spent"], ov["remaining"], ov["utilization_pct"], ov["status"]]))
             for idx in (1, 2, 3):
                 ws_bdg[ws_bdg.max_row][idx].number_format = "#,##0.00"
         for cb in bp.get("categories", []):
-            ws_bdg.append([cb["category_name"], cb["budgeted"], cb["spent"], cb["remaining"], cb["utilization_pct"], cb["status"]])
+            ws_bdg.append(_csv_row([cb["category_name"], cb["budgeted"], cb["spent"], cb["remaining"], cb["utilization_pct"], cb["status"]]))
             for idx in (1, 2, 3):
                 ws_bdg[ws_bdg.max_row][idx].number_format = "#,##0.00"
         _excel_auto_fit(ws_bdg)
@@ -1010,14 +1021,14 @@ def export_excel(
         ws_grp.append(["Member Name", f"Total Paid ({cur_code})", f"Total Share ({cur_code})", f"Net Balance ({cur_code})"])
         _style_header(ws_grp[1])
         for mc in data.group_analytics.get("member_contributions", []):
-            ws_grp.append([mc["name"], mc["total_paid"], mc["total_share"], mc["net_balance"]])
+            ws_grp.append(_csv_row([mc["name"], mc["total_paid"], mc["total_share"], mc["net_balance"]]))
             for idx in (1, 2, 3):
                 ws_grp[ws_grp.max_row][idx].number_format = "#,##0.00"
         ws_grp.append([])
         ws_grp.append(["Settlement Date", "Group", "Payer", "Receiver", "Method", "Status", f"Amount ({cur_code})"])
         _style_header(ws_grp[ws_grp.max_row], teal_fill)
         for st_row in data.group_analytics.get("settlements", []):
-            ws_grp.append([st_row["payment_date"], st_row["group_name"], st_row["payer_name"], st_row["receiver_name"], st_row["payment_method"], st_row["status"], st_row["amount"]])
+            ws_grp.append(_csv_row([st_row["payment_date"], st_row["group_name"], st_row["payer_name"], st_row["receiver_name"], st_row["payment_method"], st_row["status"], st_row["amount"]]))
             ws_grp[ws_grp.max_row][6].number_format = "#,##0.00"
         _excel_auto_fit(ws_grp)
 

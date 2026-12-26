@@ -13,7 +13,8 @@ from app.models.models import (
     GuestSession,
     UserSession,
     UserActivityLog,
-    Notification
+    Notification,
+    PasswordResetToken,
 )
 from app.schemas.schemas import (
     UserCreate,
@@ -28,10 +29,13 @@ from app.schemas.schemas import (
     GoogleConfigOut
 )
 from app.config import settings
+import hmac
 import jwt
 from jwt import PyJWKClient
+import smtplib
 import secrets
 import datetime
+from email.message import EmailMessage
 from app.utils.security import (
     hash_password,
     verify_password,
@@ -531,9 +535,12 @@ def update_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    current_user.full_name = body.full_name.strip()
+    clean_name = (body.full_name or "").strip()
+    if not clean_name or len(clean_name) > 100:
+        raise HTTPException(status_code=400, detail="Full name must be between 1 and 100 characters")
+    current_user.full_name = clean_name
     if body.phone is not None:
-        current_user.phone = body.phone.strip()
+        current_user.phone = body.phone.strip()[:30]
     db.commit()
     db.refresh(current_user)
     return _serialize_user(current_user)
@@ -588,41 +595,131 @@ def change_password(
     return {"message": "Password changed successfully", "revoked_other_sessions": revoked_others}
 
 
+def _send_reset_code_email(db: Session, to_email: str, full_name: str, reset_code: str) -> bool:
+    """Dispatches a password reset verification code using encrypted SMTP vault config if enabled."""
+    try:
+        smtp_cfg = get_runtime_integration_values(db, "smtp_email")
+        host = (smtp_cfg.get("smtp_host") or "").strip()
+        from_email = (smtp_cfg.get("smtp_from_email") or "").strip()
+        if not host or not from_email:
+            return False
+        port = int(smtp_cfg.get("smtp_port") or 587)
+        username = (smtp_cfg.get("smtp_username") or "").strip()
+        password = (smtp_cfg.get("smtp_password") or "").strip()
+
+        msg = EmailMessage()
+        msg["Subject"] = "FinMate Password Reset Verification Code"
+        msg["From"] = from_email
+        msg["To"] = to_email
+        msg.set_content(
+            f"Hi {full_name or 'there'},\n\n"
+            f"Your FinMate password reset verification code is: {reset_code}\n"
+            f"This code expires in 15 minutes and can only be used once.\n\n"
+            f"If you did not request this reset, you can safely ignore this message.\n"
+        )
+        with smtplib.SMTP(host, port, timeout=8) as server:
+            server.ehlo()
+            if port in (587, 25):
+                try:
+                    server.starttls()
+                    server.ehlo()
+                except Exception:
+                    pass
+            if username and password:
+                server.login(username, password)
+            server.send_message(msg)
+        return True
+    except Exception:
+        return False
+
+
 @router.post("/forgot-password")
 def forgot_password(body: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
-    enforce_rate_limit(request, "auth_forgot", max_requests=15, window_seconds=60)
+    enforce_rate_limit(request, "auth_forgot", max_requests=10, window_seconds=60)
     email = body.email.lower().strip()
+    generic_msg = "If an account exists for that email address, a verification code has been sent."
     user = db.query(User).filter(User.email == email).first()
-    if not user:
-        raise HTTPException(
-            status_code=404,
-            detail="No account found with this email address"
+    if not user or not user.is_active or user.is_guest:
+        return {"message": generic_msg, "email": email}
+
+    # Invalidate prior unused reset tokens for this account
+    now = datetime.datetime.utcnow()
+    db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == user.id,
+        PasswordResetToken.is_used == False,
+    ).update({"is_used": True, "used_at": now}, synchronize_session=False)
+
+    reset_code = secrets.token_hex(4).upper()
+    db.add(
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=hash_token(reset_code),
+            attempts=0,
+            is_used=False,
+            expires_at=now + datetime.timedelta(minutes=15),
         )
+    )
+    ip, _ = _extract_ip_and_device(request)
+    log_user_activity(
+        db,
+        user.id,
+        "password_reset_requested",
+        "Requested password reset verification code",
+        entity_type="security",
+        ip_address=ip,
+    )
+    db.commit()
 
-    # Generate a user-friendly 6-character reset code
-    reset_code = secrets.token_hex(3).upper()
-
-    return {
-        "message": f"Reset code generated for {email}. Use code {reset_code} to reset your password.",
-        "reset_code": reset_code,
-        "email": email
-    }
+    email_sent = _send_reset_code_email(db, email, user.full_name, reset_code)
+    resp = {"message": generic_msg, "email": email}
+    # Never expose reset verification codes over HTTP in production
+    if not settings.is_production and not email_sent:
+        resp["reset_code"] = reset_code
+        resp["message"] = f"Development mode: verification code issued for {email}."
+    return resp
 
 
 @router.post("/reset-password")
 def reset_password(body: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
-    enforce_rate_limit(request, "auth_reset", max_requests=15, window_seconds=60)
+    enforce_rate_limit(request, "auth_reset", max_requests=10, window_seconds=60)
     email = body.email.lower().strip()
-    user = db.query(User).filter(User.email == email).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="No account found with this email address")
-
-    if not body.reset_token or len(body.reset_token.strip()) < 4:
-        raise HTTPException(status_code=400, detail="Invalid reset code or token")
+    submitted_code = (body.reset_token or "").strip().upper()
+    if len(submitted_code) < 6:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
 
     if not body.new_password or len(body.new_password.strip()) < 8:
         raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
 
+    user = db.query(User).filter(User.email == email).first()
+    if not user or not user.is_active or user.is_guest:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
+
+    now = datetime.datetime.utcnow()
+    tok = (
+        db.query(PasswordResetToken)
+        .filter(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.is_used == False,
+        )
+        .order_by(PasswordResetToken.created_at.desc(), PasswordResetToken.id.desc())
+        .first()
+    )
+    if not tok or tok.expires_at < now or (tok.attempts or 0) >= 5:
+        if tok and not tok.is_used:
+            tok.is_used = True
+            db.commit()
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
+
+    submitted_hash = hash_token(submitted_code)
+    if not hmac.compare_digest(tok.token_hash, submitted_hash):
+        tok.attempts = (tok.attempts or 0) + 1
+        if tok.attempts >= 5:
+            tok.is_used = True
+        db.commit()
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
+
+    tok.is_used = True
+    tok.used_at = now
     user.hashed_password = hash_password(body.new_password)
     db.query(UserSession).filter(
         UserSession.user_id == user.id,
@@ -633,7 +730,7 @@ def reset_password(body: ResetPasswordRequest, request: Request, db: Session = D
         db,
         user.id,
         "password_reset",
-        "Password reset via recovery verification; all previous sessions invalidated",
+        "Password reset via verified recovery code; all previous sessions invalidated",
         entity_type="security",
         ip_address=ip,
     )

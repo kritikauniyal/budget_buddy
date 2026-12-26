@@ -129,5 +129,5 @@ export function buildReport(data: Data, period: Period, custom: Range, scope: Sc
 }
 export type Report = ReturnType<typeof buildReport>;
 
-const cell = (v: string | number) => { const s = String(v); return `"${(/^[=+\-@\t]/.test(s) && typeof v === 'string' ? `'${s}` : s).replaceAll('"', '""')}"`; };
+const cell = (v: string | number) => { const s = String(v); return `"${(/^[=+\-@\t\r]/.test(s) && typeof v === 'string' ? `'${s}` : s).replaceAll('"', '""')}"`; };
 export const reportCsv = (r: Report) => `\ufeff${[['Date', 'Name', 'Type', 'Category', 'Amount', 'Paid with', 'Group'], ...r.entries.map((e) => [e.date, e.title, e.kind === 'income' ? 'Received' : 'Spent', e.category, e.amount, e.method, e.group ?? ''])].map((row) => row.map(cell).join(',')).join('\r\n')}`;

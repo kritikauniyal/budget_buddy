@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowUpRight,
   Ban,
   Bell,
   CalendarClock,
@@ -676,7 +677,7 @@ export function GroupScreen({
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-heading">{debts.length ? 'To clear everything' : 'Everyone is paid up'}</h2>
                     {g.members.length >= 2 && (
-                      <Button size="md" variant="secondary" onClick={() => setCustomSettleOpen(true)}>
+                      <Button size="md" variant="secondary" icon={ArrowUpRight} onClick={() => setCustomSettleOpen(true)}>
                         Custom settle
                       </Button>
                     )}
@@ -707,7 +708,7 @@ export function GroupScreen({
                         {who(x.from)} {x.from === 'me' ? 'pay' : 'pays'} {x.to === 'me' ? 'you' : who(x.to)}{' '}
                         <b className="tabular-nums">{money(x.amount)}</b>
                       </p>
-                      <Button size="md" variant="quiet" onClick={() => setDebt(x)}>
+                      <Button size="md" variant="quiet" icon={CheckCircle2} onClick={() => setDebt(x)}>
                         Mark paid
                       </Button>
                     </div>
@@ -865,11 +866,11 @@ export function GroupScreen({
                         </div>
                       )}
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Button size="md" onClick={() => setContribSheetOpen(true)}>
+                        <Button size="md" icon={Plus} onClick={() => setContribSheetOpen(true)}>
                           Add contribution
                         </Button>
                         {!isGuest && (
-                          <Button size="md" variant="secondary" onClick={() => setPoolSheetOpen(true)}>
+                          <Button size="md" variant="secondary" icon={Pencil} onClick={() => setPoolSheetOpen(true)}>
                             Edit pool
                           </Button>
                         )}
@@ -878,7 +879,7 @@ export function GroupScreen({
                   ) : (
                     !isGuest && (
                       <div className="mt-3">
-                        <Button size="md" variant="secondary" onClick={() => setPoolSheetOpen(true)}>
+                        <Button size="md" variant="secondary" icon={Plus} onClick={() => setPoolSheetOpen(true)}>
                           Set up rent pool
                         </Button>
                       </div>

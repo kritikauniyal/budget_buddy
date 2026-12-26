@@ -117,13 +117,14 @@ export function MasterReport() {
   }
 
   if (status === 'error' || !report) {
+    const isAuthErr = /session|auth|guest|sign in|401|403/i.test(errMsg);
     return (
       <>
         <PageHeader title="Monthly Master Report" back="reports" />
         <Card className="mx-auto max-w-lg">
           <EmptyState
             icon={ShieldCheck}
-            title="Session verification required"
+            title={isAuthErr ? 'Session verification required' : 'Monthly report unavailable'}
             body={errMsg || 'Sign in with your active FinMate account to view your Master Report.'}
             action="Try again"
             onAction={() => void loadMaster(picked.month, picked.year)}
@@ -141,14 +142,16 @@ export function MasterReport() {
         title="Master Report"
         back="reports"
         action={
-          <div className="flex flex-wrap gap-2 print:hidden">
+          <>
             <Button size="md" variant="secondary" icon={Printer} onClick={() => window.print()}>
-              Save / Print PDF
+              <span className="hidden sm:inline">Save / Print</span>
+              <span className="sm:hidden">Print</span>
             </Button>
             <Button size="md" icon={Download} loading={downloading} onClick={() => void handleDownloadPdf()}>
-              Download PDF
+              <span className="hidden sm:inline">Download PDF</span>
+              <span className="sm:hidden">PDF</span>
             </Button>
-          </div>
+          </>
         }
       />
 

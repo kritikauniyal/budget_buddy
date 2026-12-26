@@ -124,9 +124,9 @@ function Body({ start, open, onClose }: { start: DownloadStart; open: boolean; o
       busy={!!busy}
       title="Download report"
       footer={
-        <div className="flex gap-2 max-[359px]:flex-col">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
           <Button
-            className="flex-[2]"
+            className="col-span-2 sm:flex-[2]"
             icon={Download}
             disabled={bad || busy === 'share'}
             loading={busy === 'save'}
@@ -135,7 +135,7 @@ function Body({ start, open, onClose }: { start: DownloadStart; open: boolean; o
             {busy === 'save' ? 'Preparing' : `Download ${now.button}`}
           </Button>
           <Button
-            className="flex-1"
+            className="w-full sm:w-auto sm:flex-1"
             variant="secondary"
             icon={Share2}
             disabled={bad || busy === 'save'}
@@ -145,6 +145,7 @@ function Body({ start, open, onClose }: { start: DownloadStart; open: boolean; o
             Share
           </Button>
           <Button
+            className="w-full sm:w-auto"
             variant="quiet"
             icon={Printer}
             aria-label="Print report"
@@ -152,7 +153,9 @@ function Body({ start, open, onClose }: { start: DownloadStart; open: boolean; o
               onClose();
               setTimeout(() => window.print(), 150);
             }}
-          />
+          >
+            Print
+          </Button>
         </div>
       }
     >

@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   History,
@@ -455,13 +456,14 @@ export function Plan({ tab, onBudget }: { tab: PlanTab; onBudget?: () => void })
                         </p>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Button size="md" onClick={() => setGoalModal({ goal: g, mode: 'deposit' })}>
+                        <Button size="md" icon={Plus} onClick={() => setGoalModal({ goal: g, mode: 'deposit' })}>
                           Add money
                         </Button>
                         {g.saved > 0 && (
                           <Button
                             size="md"
                             variant="secondary"
+                            icon={ArrowUpRight}
                             onClick={() => setGoalModal({ goal: g, mode: 'withdraw' })}
                           >
                             Withdraw

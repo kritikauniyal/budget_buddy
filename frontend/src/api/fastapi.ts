@@ -1085,7 +1085,11 @@ export function createFastApiClient(auth: AuthActionCallbacks): FinmateApi {
         window.dispatchEvent(new CustomEvent('finmate-session-revoked'));
       }
       if (!resp.ok) {
-        throw new Error(String((body as { detail?: string }).detail || `Session check failed (${resp.status})`));
+        const defaultMsg =
+          resp.status === 401 || resp.status === 403
+            ? `Session verification failed (${resp.status})`
+            : `Monthly report generation failed (${resp.status})`;
+        throw new Error(String((body as { detail?: string }).detail || defaultMsg));
       }
       return body as import('./client').MasterReportData;
     },

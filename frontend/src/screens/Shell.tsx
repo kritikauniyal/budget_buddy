@@ -222,12 +222,14 @@ export function Shell({
 
 export function PageHeader({ title, back, action }: { title: string; back?: string; action?: ReactNode }) {
   return (
-    <header className="mb-5 flex min-h-11 items-center gap-1">
-      {back && <IconButton icon={ChevronLeft} label="Back" className="-ml-3" onClick={() => go(back)} />}
-      <h1 className={cn('min-w-0 flex-1 truncate', back ? 'text-title md:text-title-lg' : 'text-title-lg')}>
-        {title}
-      </h1>
-      {action}
+    <header className="mb-5 flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-2.5">
+      <div className="flex min-w-[7.5rem] flex-1 items-center gap-1">
+        {back && <IconButton icon={ChevronLeft} label="Back" className="-ml-3" onClick={() => go(back)} />}
+        <h1 className={cn('min-w-0 truncate', back ? 'text-title md:text-title-lg' : 'text-title-lg')}>
+          {title}
+        </h1>
+      </div>
+      {action && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2 print:hidden">{action}</div>}
     </header>
   );
 }

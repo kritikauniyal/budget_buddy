@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, CalendarClock, CalendarDays, ChartColumn, ChevronLeft, ChevronRight, Download, FileText, TrendingDown, TrendingUp } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, CalendarClock, CalendarDays, ChartColumn, CheckCircle2, ChevronLeft, ChevronRight, Download, FileText, TrendingDown, TrendingUp } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { cn } from '../lib/cn';
 import { fullDate, monthAbbr, monthKey, monthRange, monthTitle, niceDate, rangeFor, shiftMonth, today, type Period, type Range } from '../lib/dates';
@@ -341,7 +341,12 @@ function Owes({ r, groups }: { r: Report; groups: Group[] }) {
                         <b className={cn('text-body font-bold tabular-nums', mine ? 'text-danger' : 'text-good')}>{money(x.debt.amount)}</b>, {x.group.name}
                       </p>
                     </div>
-                    <Button size="md" variant={mine ? 'danger' : 'quiet'} onClick={() => setSettle(x)}>
+                    <Button
+                      size="md"
+                      variant={mine ? 'danger' : 'quiet'}
+                      icon={mine ? ArrowUpRight : CheckCircle2}
+                      onClick={() => setSettle(x)}
+                    >
                       {mine ? 'Pay back' : 'Got paid'}
                     </Button>
                   </li>
@@ -454,14 +459,15 @@ export function Reports() {
       <PageHeader
         title="Money"
         action={
-          <div className="flex flex-wrap gap-2">
+          <>
             <Button size="md" variant="secondary" icon={FileText} onClick={() => go('master-report')}>
-              Master report
+              <span className="hidden sm:inline">Master report</span>
+              <span className="sm:hidden">Master</span>
             </Button>
             <Button size="md" icon={Download} onClick={() => setFile({ scope: p.scope, period: p.period, custom: p.custom })}>
               Download
             </Button>
-          </div>
+          </>
         }
       />
       <MoneyNav value="reports" />

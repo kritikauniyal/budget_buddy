@@ -2,6 +2,7 @@ import io
 import csv
 import calendar
 import datetime
+from xml.sax.saxutils import escape as xml_escape
 from decimal import Decimal
 from collections import defaultdict
 from typing import List, Optional, Dict, Any
@@ -1097,8 +1098,8 @@ def export_pdf(
     ]))
     elements.append(banner)
     elements.append(Spacer(1, 8))
-    elements.append(Paragraph(f"<b>Prepared For:</b> {current_user.full_name} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Generated:</b> {gen_ts}", meta_style))
-    elements.append(Paragraph(f"<b>Applied Filters:</b> {filters_str}", meta_style))
+    elements.append(Paragraph(f"<b>Prepared For:</b> {xml_escape(str(current_user.full_name or ''))} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Generated:</b> {gen_ts}", meta_style))
+    elements.append(Paragraph(f"<b>Applied Filters:</b> {xml_escape(str(filters_str or ''))}", meta_style))
     elements.append(Spacer(1, 12))
 
     # Executive Financial Summary
@@ -1213,8 +1214,8 @@ def export_pdf(
             for sr in st_list:
                 st_rows.append([
                     sr["payment_date"],
-                    Paragraph(sr["group_name"], cell_style),
-                    Paragraph(f"{sr['payer_name']} -> {sr['receiver_name']}", cell_style),
+                    Paragraph(xml_escape(str(sr["group_name"] or "")), cell_style),
+                    Paragraph(xml_escape(f"{sr['payer_name']} -> {sr['receiver_name']}"), cell_style),
                     sr["payment_method"],
                     sr["status"].title(),
                     f"{cur_prefix}{sr['amount']:,.2f}",
@@ -1239,7 +1240,7 @@ def export_pdf(
         for inc in data.incomes:
             inc_rows.append([
                 inc["date"],
-                Paragraph(inc["description"] or "", cell_style),
+                Paragraph(xml_escape(str(inc["description"] or "")), cell_style),
                 inc["category"],
                 f"+{cur_prefix}{inc['amount']:,.2f}",
             ])
@@ -1265,7 +1266,7 @@ def export_pdf(
             amt_txt = f"{cur_prefix}{e['amount']:,.2f} (Share: {cur_prefix}{e['my_share']:,.2f})"
         exp_table_data.append([
             e["date"],
-            Paragraph(e["description"] or "", cell_style),
+            Paragraph(xml_escape(str(e["description"] or "")), cell_style),
             e["category"],
             e["payment_method"],
             amt_txt,

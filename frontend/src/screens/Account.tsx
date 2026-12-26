@@ -5,6 +5,7 @@ import {
   Check,
   CheckCheck,
   Download,
+  FileText,
   Inbox,
   LifeBuoy,
   LogOut,
@@ -17,6 +18,7 @@ import {
   Tag,
   Trash2,
   User,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type {
@@ -254,7 +256,13 @@ export function ProfileScreen({ isGuest = false }: { isGuest?: boolean }) {
             <p className="text-label text-muted">{dark ? 'Dark theme active' : 'Light theme active'}</p>
           </div>
         </div>
-        <Button type="button" size="md" variant="secondary" onClick={() => setThemeMode(dark ? 'light' : 'dark')}>
+        <Button
+          type="button"
+          size="md"
+          variant="secondary"
+          icon={dark ? Sun : Moon}
+          onClick={() => setThemeMode(dark ? 'light' : 'dark')}
+        >
           {dark ? 'Switch to Light' : 'Switch to Dark'}
         </Button>
       </Card>
@@ -357,15 +365,17 @@ export function Alerts({
         title="Notification Center"
         back={isGuest ? 'groups' : 'home'}
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {items.some((n) => !n.read) && (
               <Button size="md" variant="link" icon={CheckCheck} loading={busy} onClick={() => void handleMarkAllRead()}>
-                Mark all read
+                <span className="hidden sm:inline">Mark all read</span>
+                <span className="sm:hidden">Read all</span>
               </Button>
             )}
             {items.some((n) => n.read) && (
-              <Button size="md" variant="quiet" loading={busy} onClick={() => void handleClearRead()}>
-                Clear read
+              <Button size="md" variant="quiet" icon={Trash2} loading={busy} onClick={() => void handleClearRead()}>
+                <span className="hidden sm:inline">Clear read</span>
+                <span className="sm:hidden">Clear</span>
               </Button>
             )}
             {!isGuest && (
@@ -411,7 +421,7 @@ export function Alerts({
                         .join(' • ')}
                     </p>
                   </div>
-                  <Button size="md" variant="quiet" onClick={() => void handleDismissUnusual(a.id)}>
+                  <Button size="md" variant="quiet" icon={X} onClick={() => void handleDismissUnusual(a.id)}>
                     Dismiss
                   </Button>
                 </div>
@@ -873,7 +883,7 @@ export function Security({ isGuest = false }: { isGuest?: boolean }) {
             <p className="text-label text-muted">Devices currently signed in to your account.</p>
           </div>
           {sessions.length > 1 && (
-            <Button size="md" variant="secondary" loading={busy} onClick={() => void handleRevokeOthers()}>
+            <Button size="md" variant="secondary" icon={LogOut} loading={busy} onClick={() => void handleRevokeOthers()}>
               Sign out other devices
             </Button>
           )}
@@ -903,7 +913,7 @@ export function Security({ isGuest = false }: { isGuest?: boolean }) {
                     </span>
                   </Badge>
                 ) : (
-                  <Button size="md" variant="dangerSoft" onClick={() => void handleRevokeSession(s.id)}>
+                  <Button size="md" variant="dangerSoft" icon={X} onClick={() => void handleRevokeSession(s.id)}>
                     Revoke
                   </Button>
                 )}
@@ -1064,7 +1074,7 @@ export function Help({ isGuest = false }: { isGuest?: boolean }) {
                   Privacy / data request
                 </Button>
               )}
-              <Button size="md" variant="quiet" onClick={() => go('reports')}>
+              <Button size="md" variant="quiet" icon={FileText} onClick={() => go('reports')}>
                 Export data report
               </Button>
             </div>

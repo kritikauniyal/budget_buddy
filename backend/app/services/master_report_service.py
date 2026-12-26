@@ -5,6 +5,7 @@ import logging
 from collections import defaultdict
 from decimal import Decimal
 from typing import Optional
+from xml.sax.saxutils import escape as xml_escape
 
 from sqlalchemy.orm import Session
 
@@ -44,6 +45,11 @@ def _pdf_currency_prefix(currency: str) -> str:
     """ReportLab built-in Helvetica works reliably with INR / ASCII prefixes."""
     c = (currency or "₹").strip()
     return "Rs. " if c in ("₹", "INR") else f"{c} "
+
+
+def _pdf_safe(val: object, fallback: str = "") -> str:
+    txt = str(val if val is not None else "").strip()
+    return xml_escape(txt or fallback)
 
 
 def build_master_report_payload(
@@ -114,7 +120,7 @@ def build_master_report_payload(
             {
                 "id": e.id,
                 "date": e.transaction_date.strftime("%Y-%m-%d"),
-                "title": e.description,
+                "title": e.description or cname or "Expense",
                 "category": cname,
                 "payment_method": pm,
                 "amount": round(float(amt), 2),
@@ -125,7 +131,7 @@ def build_master_report_payload(
         {
             "id": i.id,
             "date": i.transaction_date.strftime("%Y-%m-%d"),
-            "title": i.description,
+            "title": i.description or inc_cats.get(i.category_id, "Income"),
             "category": inc_cats.get(i.category_id, "Income"),
             "amount": round(float(i.amount), 2),
         }
@@ -164,7 +170,7 @@ def build_master_report_payload(
     budget_perf: dict = {"has_budget": False, "overall": None, "categories": []}
     if mb:
         cat_budgets = db.query(CategoryBudget).filter(CategoryBudget.monthly_budget_id == mb.id).all()
-        ov_lim = float(mb.total_limit)
+        ov_lim = float(mb.total_budget or 0)
         ov_spent = round(float(p_exp_dec), 2)
         ov_pct = round((ov_spent / ov_lim * 100) if ov_lim > 0 else 0.0, 1)
         budget_perf = {
@@ -179,9 +185,9 @@ def build_master_report_payload(
             "categories": [
                 {
                     "category_name": exp_cats.get(cb.category_id, "Category"),
-                    "budgeted": round(float(cb.limit_amount), 2),
+                    "budgeted": round(float(cb.budgeted_amount or 0), 2),
                     "spent": round(float(p_cat_map.get(exp_cats.get(cb.category_id, ""), Decimal("0.00"))), 2),
-                    "remaining": round(float(cb.limit_amount) - float(p_cat_map.get(exp_cats.get(cb.category_id, ""), Decimal("0.00"))), 2),
+                    "remaining": round(float(cb.budgeted_amount or 0) - float(p_cat_map.get(exp_cats.get(cb.category_id, ""), Decimal("0.00"))), 2),
                 }
                 for cb in cat_budgets
             ],
@@ -452,7 +458,7 @@ def render_master_report_pdf(payload: dict) -> bytes:
     elements.append(Spacer(1, 8))
     elements.append(
         Paragraph(
-            f"<b>Account Holder:</b> {meta['user_name']} ({meta['user_email']}) &nbsp;&nbsp;|&nbsp;&nbsp; <b>Generated:</b> {meta['generated_at']}",
+            f"<b>Account Holder:</b> {_pdf_safe(meta.get('user_name'), 'Member')} ({_pdf_safe(meta.get('user_email'))}) &nbsp;&nbsp;|&nbsp;&nbsp; <b>Generated:</b> {_pdf_safe(meta.get('generated_at'))}",
             meta_style,
         )
     )
@@ -514,7 +520,7 @@ def render_master_report_pdf(payload: dict) -> bytes:
         elements.append(Paragraph(f"Personal Income Entries ({len(pers['incomes'])})", sub_style))
         inc_rows = [["Date", "Description", "Category", "Amount"]]
         for i in pers["incomes"]:
-            inc_rows.append([i["date"], Paragraph(i["title"], cell_style), i["category"], f"+{cur}{i['amount']:,.2f}"])
+            inc_rows.append([i["date"], Paragraph(_pdf_safe(i.get("title"), "Income"), cell_style), i["category"], f"+{cur}{i['amount']:,.2f}"])
         t_inc = Table(inc_rows, colWidths=[72, 248, 110, 110], repeatRows=1)
         t_inc.setStyle(
             TableStyle(
@@ -534,7 +540,7 @@ def render_master_report_pdf(payload: dict) -> bytes:
     elements.append(Paragraph(f"Personal Expense Entries ({len(pers['expenses'])})", sub_style))
     exp_rows = [["Date", "Description", "Category", "Method", "Amount"]]
     for e in pers["expenses"]:
-        exp_rows.append([e["date"], Paragraph(e["title"], cell_style), e["category"], e["payment_method"], f"{cur}{e['amount']:,.2f}"])
+        exp_rows.append([e["date"], Paragraph(_pdf_safe(e.get("title"), "Expense"), cell_style), e["category"], e["payment_method"], f"{cur}{e['amount']:,.2f}"])
     if len(exp_rows) == 1:
         exp_rows.append(["-", "No personal expenses in this month", "-", "-", f"{cur}0.00"])
     t_pexp = Table(exp_rows, colWidths=[70, 200, 90, 80, 100], repeatRows=1)
@@ -563,7 +569,7 @@ def render_master_report_pdf(payload: dict) -> bytes:
             bal_word = "Get back" if grp["net_balance"] > 0.01 else "Owe" if grp["net_balance"] < -0.01 else "Settled"
             elements.append(
                 Paragraph(
-                    f"{grp['name']} ({grp['group_type']}) — Period Spend: {g_cur}{grp['period_total_spend']:,.2f} | Your Share: {g_cur}{grp['period_your_share']:,.2f} | Net: {bal_word} {g_cur}{abs(grp['net_balance']):,.2f}",
+                    f"{_pdf_safe(grp.get('name'), 'Group')} ({_pdf_safe(grp.get('group_type'), 'Friends')}) — Period Spend: {g_cur}{grp['period_total_spend']:,.2f} | Your Share: {g_cur}{grp['period_your_share']:,.2f} | Net: {bal_word} {g_cur}{abs(grp['net_balance']):,.2f}",
                     sub_style,
                 )
             )
@@ -590,7 +596,7 @@ def render_master_report_pdf(payload: dict) -> bytes:
             if grp["bills"]:
                 gb_rows = [["Date", "Bill", "Paid By", "Total", "Your Share"]]
                 for gb in grp["bills"]:
-                    gb_rows.append([gb["date"], Paragraph(gb["title"], cell_style), gb["paid_by"], f"{g_cur}{gb['amount']:,.2f}", f"{g_cur}{gb['your_share']:,.2f}"])
+                    gb_rows.append([gb["date"], Paragraph(_pdf_safe(gb.get("title"), "Group bill"), cell_style), _pdf_safe(gb.get("paid_by"), "Member"), f"{g_cur}{gb['amount']:,.2f}", f"{g_cur}{gb['your_share']:,.2f}"])
                 t_gb = Table(gb_rows, colWidths=[70, 210, 90, 85, 85], repeatRows=1)
                 t_gb.setStyle(
                     TableStyle(

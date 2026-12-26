@@ -2,9 +2,19 @@ import datetime
 from typing import Optional
 from fastapi import Depends, HTTPException, status, Header, Query, Request
 from sqlalchemy.orm import Session
+from app.config import settings
 from app.database import get_db
 from app.models.models import User, GuestSession, UserSession
 from app.utils.security import decode_access_token, hash_token, GUEST_COOKIE_NAME
+
+
+def is_user_admin(user: Optional[User]) -> bool:
+    if not user or not getattr(user, "is_active", False) or getattr(user, "is_guest", False):
+        return False
+    if bool(getattr(user, "is_admin", False)):
+        return True
+    email = (getattr(user, "email", "") or "").strip().lower()
+    return bool(email and email in settings.admin_email_set)
 
 
 def _resolve_user_from_jwt(token: str, db: Session) -> Optional[User]:
@@ -24,6 +34,9 @@ def _resolve_user_from_jwt(token: str, db: Session) -> Optional[User]:
 
     if user is None and "user_id" in payload:
         user = db.query(User).filter(User.id == int(payload["user_id"])).first()
+
+    if user is not None and not user.is_active:
+        return None
 
     # Check active login session revocation when token carries a session jti
     jti = payload.get("jti")
@@ -162,3 +175,23 @@ def get_optional_current_user(
         pass
 
     return None
+
+
+def require_registered_user(current_user: User = Depends(get_current_user)) -> User:
+    """Restricts personal-finance endpoints strictly to registered (non-guest) users."""
+    if current_user.is_guest:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Guest access is limited to invited groups and shared group balances.",
+        )
+    return current_user
+
+
+def require_admin_user(current_user: User = Depends(require_registered_user)) -> User:
+    """Strictly enforces platform administrator authorization."""
+    if not is_user_admin(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges are required to access this resource.",
+        )
+    return current_user

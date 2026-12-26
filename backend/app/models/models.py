@@ -8,7 +8,8 @@ from sqlalchemy import (
     Boolean,
     ForeignKey,
     Text,
-    Date
+    Date,
+    UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
@@ -26,6 +27,13 @@ class User(Base):
     profile_image = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True)
     is_guest = Column(Boolean, default=False)
+    is_admin = Column(Boolean, default=False)
+    welfare_reserve_amount = Column(Numeric(12, 2), default=0)
+    welfare_reserve_enabled = Column(Boolean, default=False)
+    utm_source = Column(String(120), nullable=True)
+    utm_medium = Column(String(120), nullable=True)
+    utm_campaign = Column(String(120), nullable=True)
+    referral_code = Column(String(80), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
@@ -147,6 +155,9 @@ class Group(Base):
     group_type = Column(String(50), default="Friends")  # Friends, Family, Roommates, Trip, Office, Other
     image_url = Column(String(255), nullable=True)
     currency = Column(String(10), default="₹")
+    required_approvals = Column(Integer, nullable=False, default=1)  # 0 = instant confirm, >=1 = member approvals needed
+    default_split_type = Column(String(20), nullable=False, default="equal")  # equal, percent, exact, parts
+    default_payment_method = Column(String(50), nullable=False, default="UPI")
     created_by = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
@@ -301,8 +312,15 @@ class GroupSettlement(Base):
     payment_method = Column(String(50), default="UPI")  # UPI, Cash, Bank Transfer, Other
     payment_date = Column(Date, nullable=True)
     receipt_url = Column(String(255), nullable=True)
-    status = Column(String(20), default="recorded")  # recorded, verified
+    status = Column(String(20), default="recorded")  # recorded, confirmed, cancelled
+    settlement_type = Column(String(20), default="full")  # full, partial
+    remaining_balance_after = Column(Numeric(12, 2), nullable=True)
     notes = Column(String(255), nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    confirmed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    confirmed_at = Column(DateTime, nullable=True)
+    cancelled_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    cancelled_at = Column(DateTime, nullable=True)
     settled_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     # Relationships
@@ -342,6 +360,7 @@ class Notification(Base):
     message = Column(String(255), nullable=False)
     type = Column(String(50), default="info")  # group_invite, expense_added, settlement, budget_warning, info
     action_url = Column(String(255), nullable=True)
+    dedupe_key = Column(String(120), nullable=True, index=True)
     is_read = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
@@ -465,6 +484,8 @@ class NotificationPreference(Base):
     settlement_updates = Column(Boolean, default=True)
     recurring_alerts = Column(Boolean, default=True)
     unusual_spending_alerts = Column(Boolean, default=True)
+    push_enabled = Column(Boolean, default=True)
+    whatsapp_enabled = Column(Boolean, default=False)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
 
@@ -494,5 +515,168 @@ class UserActivityLog(Base):
     metadata_json = Column(Text, nullable=True)
     ip_address = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+
+
+class ExpenseIdempotencyKey(Base):
+    __tablename__ = "expense_idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint("user_id", "scope", "idempotency_key", name="uq_expense_idempotency"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    scope = Column(String(20), nullable=False)  # 'personal' | 'group'
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=True)
+    idempotency_key = Column(String(128), nullable=False)
+    entity_id = Column(Integer, nullable=True)
+    response_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+
+
+class UnusualSpendingAlert(Base):
+    __tablename__ = "unusual_spending_alerts"
+    __table_args__ = (
+        UniqueConstraint("user_id", "event_key", name="uq_unusual_spending_event"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    category_id = Column(Integer, ForeignKey("expense_categories.id", ondelete="SET NULL"), nullable=True)
+    category_name = Column(String(100), nullable=False, default="Overall")
+    period_key = Column(String(20), nullable=False, index=True)
+    event_key = Column(String(120), nullable=False)
+    title = Column(String(200), nullable=False)
+    reason = Column(Text, nullable=False)
+    comparison_period = Column(String(140), nullable=False)
+    current_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    baseline_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    spending_difference = Column(Numeric(12, 2), nullable=False, default=0)
+    percent_increase = Column(Numeric(8, 2), nullable=False, default=0)
+    is_dismissed = Column(Boolean, default=False)
+    generated_at = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+
+
+class GroupExpenseValidation(Base):
+    __tablename__ = "group_expense_validations"
+    __table_args__ = (
+        UniqueConstraint("group_expense_id", "user_id", name="uq_expense_user_validation"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_expense_id = Column(Integer, ForeignKey("group_expenses.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(20), nullable=False, default="validated")  # validated, flagged
+    reaction = Column(String(16), nullable=True)
+    note = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+
+class GroupRentPool(Base):
+    __tablename__ = "group_rent_pools"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(150), nullable=False, default="Monthly Rent Pool")
+    target_amount = Column(Numeric(12, 2), nullable=False)
+    due_day = Column(Integer, nullable=False, default=5)
+    month = Column(Integer, nullable=False)
+    year = Column(Integer, nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+    contributions = relationship("GroupRentContribution", back_populates="pool", cascade="all, delete-orphan")
+
+
+class GroupRentContribution(Base):
+    __tablename__ = "group_rent_contributions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    pool_id = Column(Integer, ForeignKey("group_rent_pools.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount = Column(Numeric(12, 2), nullable=False)
+    payment_method = Column(String(50), default="UPI")
+    note = Column(String(255), nullable=True)
+    paid_at = Column(DateTime, default=datetime.datetime.utcnow)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    pool = relationship("GroupRentPool", back_populates="contributions")
+
+
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    category = Column(String(50), nullable=False, default="general")  # general, ledger_dispute, group_split, sync_issue, privacy_dsr
+    subject = Column(String(180), nullable=False)
+    message = Column(Text, nullable=False)
+    entity_type = Column(String(40), nullable=True)
+    entity_id = Column(Integer, nullable=True)
+    group_id = Column(Integer, nullable=True)
+    status = Column(String(30), nullable=False, default="open")  # open, in_review, resolved
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class GroupExpenseApproval(Base):
+    __tablename__ = "group_expense_approvals"
+    __table_args__ = (
+        UniqueConstraint("group_expense_id", "user_id", name="uq_expense_user_approval"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_expense_id = Column(Integer, ForeignKey("group_expenses.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    decision = Column(String(20), nullable=False, default="approved")  # approved, rejected
+    note = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+
+class UserDeviceToken(Base):
+    __tablename__ = "user_device_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    platform = Column(String(30), nullable=False, default="web")  # web, android, ios
+    fcm_token = Column(String(512), nullable=False)
+    device_name = Column(String(120), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+
+class NotificationDelivery(Base):
+    __tablename__ = "notification_deliveries"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    notification_id = Column(Integer, ForeignKey("notifications.id", ondelete="CASCADE"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    channel = Column(String(30), nullable=False)  # in_app, firebase_push, whatsapp
+    status = Column(String(40), nullable=False, default="delivered")
+    provider_ref = Column(String(160), nullable=True)
+    error_detail = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+
+
+class SystemIntegrationConfig(Base):
+    __tablename__ = "system_integrations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider_key = Column(String(60), unique=True, nullable=False, index=True)
+    display_name = Column(String(120), nullable=False)
+    category = Column(String(40), nullable=False, default="general")
+    is_enabled = Column(Boolean, nullable=False, default=True)
+    config_json = Column(Text, nullable=True)
+    encrypted_secrets = Column(Text, nullable=True)
+    updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+
 
 

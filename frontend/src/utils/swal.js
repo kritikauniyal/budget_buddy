@@ -1,6 +1,13 @@
 import Swal from "sweetalert2";
 import "sweetalert2/dist/sweetalert2.min.css";
 
+// Mount SweetAlert inside the topmost open <dialog> (top-layer) when a Sheet is open
+// so the native modal dialog never blocks clicks or focus on the alert.
+const getSwalTarget = () => {
+  const dialogs = document.querySelectorAll("dialog[open]");
+  return dialogs.length ? dialogs[dialogs.length - 1] : document.body;
+};
+
 // Styled reusable confirmation dialog for all delete operations
 export const confirmDelete = async ({
   title = "Are you sure?",
@@ -9,6 +16,7 @@ export const confirmDelete = async ({
   cancelButtonText = "Cancel"
 } = {}) => {
   const result = await Swal.fire({
+    target: getSwalTarget(),
     title,
     text,
     icon: "warning",
@@ -41,6 +49,7 @@ export const confirmAction = async ({
   confirmButtonColor = "#6366f1"
 } = {}) => {
   const result = await Swal.fire({
+    target: getSwalTarget(),
     title,
     text,
     icon,
@@ -64,6 +73,7 @@ export const confirmAction = async ({
 // Success Toast / Alert
 export const showSuccess = (title, text = "", timer = 2200) => {
   return Swal.fire({
+    target: getSwalTarget(),
     icon: "success",
     title,
     text,
@@ -78,6 +88,7 @@ export const showSuccess = (title, text = "", timer = 2200) => {
 // Error Alert
 export const showError = (title, text = "") => {
   return Swal.fire({
+    target: getSwalTarget(),
     icon: "error",
     title,
     text,
@@ -96,18 +107,32 @@ export const confirmDuplicateExpense = async (matches = []) => {
 
   const rowsHtml = (matches || [])
     .slice(0, 3)
-    .map(
-      (m) => `
+    .map((m) => {
+      const amtText =
+        m.amount != null
+          ? `₹${Number(m.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+          : "Pending Amount";
+      const statusBadge =
+        m.status === "pending_amount"
+          ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:11px;font-weight:700;">Pending</span>`
+          : "";
+      const payerPart = m.paid_by_name ? ` • Paid by ${esc(m.paid_by_name)}` : "";
+      const reasonLine = m.match_reason
+        ? `<div style="color:#64748b;font-size:11px;margin-top:3px;">${esc(m.match_reason)}</div>`
+        : "";
+      return `
       <div style="text-align:left;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;margin-top:6px;background:#f8fafc;font-size:13px;">
-        <div style="font-weight:700;color:#0f172a;">${esc(m.title || m.description || "Expense")}</div>
+        <div style="font-weight:700;color:#0f172a;">${esc(m.title || m.description || "Expense")}${statusBadge}</div>
         <div style="color:#475569;margin-top:2px;">
-          ₹${Number(m.amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })} • ${esc(m.date || "")} • ${esc(m.category || m.category_name || "Other")} • ${esc(m.payment_method || "UPI")}
+          ${amtText} • ${esc(m.date || "")} • ${esc(m.category || m.category_name || "Other")} • ${esc(m.payment_method || "UPI")}${payerPart}
         </div>
-      </div>`
-    )
+        ${reasonLine}
+      </div>`;
+    })
     .join("");
 
   const result = await Swal.fire({
+    target: getSwalTarget(),
     title: "Possible Duplicate Expense",
     html: `<p style="margin:0 0 8px;font-size:14px;color:#475569;">An expense with similar details already exists. Do you want to continue?</p>${rowsHtml}`,
     icon: "warning",

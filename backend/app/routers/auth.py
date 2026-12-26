@@ -41,13 +41,30 @@ from app.utils.security import (
     clear_guest_session_cookie,
     GUEST_COOKIE_NAME,
 )
-from app.dependencies.auth import get_current_user
+from app.dependencies.auth import get_current_user, is_user_admin
 from app.routers.dashboard import DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES
-from app.services.activity_service import log_user_activity
+from app.services.activity_service import log_user_activity, create_notification_if_enabled
+from app.services.rate_limiter import enforce_rate_limit
+from app.services.vault_service import get_runtime_integration_values
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication & Profile"])
 
 _GOOGLE_JWKS_CLIENT = PyJWKClient("https://www.googleapis.com/oauth2/v3/certs")
+
+
+def _serialize_user(user: User) -> UserOut:
+    return UserOut(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        phone=user.phone,
+        is_active=bool(user.is_active),
+        is_guest=bool(user.is_guest),
+        is_admin=is_user_admin(user),
+        auth_provider=user.auth_provider or "local",
+        profile_image=user.profile_image,
+        created_at=user.created_at,
+    )
 
 
 def _extract_ip_and_device(request: Request) -> tuple[Optional[str], str]:
@@ -131,19 +148,35 @@ def _attach_user_to_invitation(db: Session, user: User, invitation_token: str | 
         ))
         group = db.query(Group).filter(Group.id == inv.group_id).first()
         group_name = group.name if group else "Group"
-        db.add(Notification(
+        create_notification_if_enabled(
+            db=db,
             user_id=user.id,
             title=f"Joined {group_name}",
             message=f"You successfully joined {group_name} through your invitation link!",
-            type="group_invite"
-        ))
+            notif_type="group_invite",
+            action_url=f"/groups/{inv.group_id}",
+            pref_field="group_updates",
+            dedupe_key=f"inv_self_join:{inv.group_id}:{user.id}",
+        )
+        log_user_activity(
+            db,
+            user.id,
+            "invitation_accepted",
+            f"Joined group '{group_name}' via invitation link",
+            entity_type="group",
+            entity_id=inv.group_id,
+        )
         if inv.invited_by != user.id:
-            db.add(Notification(
+            create_notification_if_enabled(
+                db=db,
                 user_id=inv.invited_by,
                 title=f"New Member Joined {group_name}",
                 message=f"{user.full_name} accepted your invitation and joined '{group_name}'!",
-                type="group_invite"
-            ))
+                notif_type="group_invite",
+                action_url=f"/groups/{inv.group_id}",
+                pref_field="group_updates",
+                dedupe_key=f"inv_join_notify:{inv.group_id}:{user.id}",
+            )
     db.commit()
 
 
@@ -177,6 +210,7 @@ def verify_google_id_token(id_token: str, expected_client_id: str) -> dict:
 
 @router.post("/register", response_model=TokenResponse)
 def register(user_in: UserCreate, request: Request, response: Response, db: Session = Depends(get_db)):
+    enforce_rate_limit(request, "auth_register", max_requests=25, window_seconds=60)
     clear_guest_session_cookie(response, request)
     # Check if user already exists
     existing = db.query(User).filter(User.email == user_in.email.lower().strip()).first()
@@ -186,6 +220,11 @@ def register(user_in: UserCreate, request: Request, response: Response, db: Sess
             detail="An account with this email address already exists"
         )
 
+    if len(user_in.password or "") < 8:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password must be at least 8 characters long",
+        )
     # Hash password and create user with strictly sequential ID
     hashed = hash_password(user_in.password)
     next_id = (db.query(func.max(User.id)).scalar() or 0) + 1
@@ -195,6 +234,10 @@ def register(user_in: UserCreate, request: Request, response: Response, db: Sess
         email=user_in.email.lower().strip(),
         phone=user_in.phone.strip() if user_in.phone else None,
         hashed_password=hashed,
+        utm_source=(user_in.utm_source or "").strip()[:120] or None,
+        utm_medium=(user_in.utm_medium or "").strip()[:120] or None,
+        utm_campaign=(user_in.utm_campaign or "").strip()[:120] or None,
+        referral_code=(user_in.referral_code or "").strip()[:80] or None,
         is_active=True
     )
     db.add(user)
@@ -209,12 +252,13 @@ def register(user_in: UserCreate, request: Request, response: Response, db: Sess
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
-        user=user
+        user=_serialize_user(user),
     )
 
 
 @router.post("/login", response_model=TokenResponse)
 def login(credentials: UserLogin, request: Request, response: Response, db: Session = Depends(get_db)):
+    enforce_rate_limit(request, "auth_login", max_requests=30, window_seconds=60)
     user = db.query(User).filter(User.email == credentials.email.lower().strip()).first()
     if not user or user.is_guest:
         raise HTTPException(
@@ -244,14 +288,15 @@ def login(credentials: UserLogin, request: Request, response: Response, db: Sess
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
-        user=user
+        user=_serialize_user(user),
     )
 
 
 @router.get("/google/config", response_model=GoogleConfigOut)
-def google_oauth_config():
-    """Returns whether Google OAuth is configured and exposes the public Client ID."""
-    cid = (settings.GOOGLE_CLIENT_ID or "").strip()
+def google_oauth_config(db: Session = Depends(get_db)):
+    """Returns whether Google OAuth is configured and exposes ONLY the public Client ID."""
+    vault_cfg = get_runtime_integration_values(db, "google_oauth")
+    cid = (vault_cfg.get("client_id") or settings.GOOGLE_CLIENT_ID or "").strip()
     return GoogleConfigOut(enabled=bool(cid), client_id=cid or None)
 
 
@@ -263,7 +308,9 @@ def google_auth(
     db: Session = Depends(get_db)
 ):
     """Verifies Google ID token, avoids duplicate users, and issues FinMate JWT session."""
-    client_id = (settings.GOOGLE_CLIENT_ID or "").strip()
+    enforce_rate_limit(request, "auth_google", max_requests=30, window_seconds=60)
+    vault_cfg = get_runtime_integration_values(db, "google_oauth")
+    client_id = (vault_cfg.get("client_id") or settings.GOOGLE_CLIENT_ID or "").strip()
     if not client_id:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -322,7 +369,7 @@ def google_auth(
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
-        user=user
+        user=_serialize_user(user),
     )
 
 
@@ -433,15 +480,27 @@ def revoke_single_session(
 def get_account_activity(
     page: int = 1,
     limit: int = 30,
+    category_filter: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     safe_page = max(1, page)
     safe_limit = min(max(1, limit), 100)
+    q = db.query(UserActivityLog).filter(UserActivityLog.user_id == current_user.id)
+    cf = (category_filter or "").strip().lower()
+    if cf == "auth":
+        q = q.filter(UserActivityLog.action.in_(["login", "register", "google_login", "logout"]))
+    elif cf == "security":
+        q = q.filter(UserActivityLog.action.in_(["password_changed", "password_reset", "session_revoked", "sessions_revoked_others"]))
+    elif cf == "expense":
+        q = q.filter(UserActivityLog.entity_type.in_(["expense", "group_expense", "recurring_expense", "budget", "savings_goal", "income"]))
+    elif cf == "group":
+        q = q.filter(UserActivityLog.entity_type.in_(["group", "invitation"]))
+    elif cf == "settlement":
+        q = q.filter(UserActivityLog.entity_type == "settlement")
+
     rows = (
-        db.query(UserActivityLog)
-        .filter(UserActivityLog.user_id == current_user.id)
-        .order_by(UserActivityLog.created_at.desc(), UserActivityLog.id.desc())
+        q.order_by(UserActivityLog.created_at.desc(), UserActivityLog.id.desc())
         .offset((safe_page - 1) * safe_limit)
         .limit(safe_limit)
         .all()
@@ -449,6 +508,7 @@ def get_account_activity(
     return [
         {
             "id": r.id,
+            "actor_name": current_user.full_name,
             "action": r.action,
             "entity_type": r.entity_type,
             "entity_id": r.entity_id,
@@ -462,7 +522,7 @@ def get_account_activity(
 
 @router.get("/me", response_model=UserOut)
 def get_profile(current_user: User = Depends(get_current_user)):
-    return current_user
+    return _serialize_user(current_user)
 
 
 @router.put("/profile", response_model=UserOut)
@@ -476,12 +536,13 @@ def update_profile(
         current_user.phone = body.phone.strip()
     db.commit()
     db.refresh(current_user)
-    return current_user
+    return _serialize_user(current_user)
 
 
 @router.put("/change-password")
 def change_password(
     body: ChangePasswordRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -490,17 +551,46 @@ def change_password(
     if not verify_password(body.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password does not match")
 
-    if len(body.new_password) < 6:
-        raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
+    if not body.new_password or len(body.new_password.strip()) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    if verify_password(body.new_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="New password must be different from your current password")
 
     current_user.hashed_password = hash_password(body.new_password)
-    log_user_activity(db, current_user.id, "password_changed", "Updated account password", entity_type="security")
+    curr_jti = _current_jti_from_request(request)
+    revoke_q = db.query(UserSession).filter(
+        UserSession.user_id == current_user.id,
+        UserSession.is_revoked == False,
+    )
+    if curr_jti:
+        revoke_q = revoke_q.filter(UserSession.jti != curr_jti)
+    revoked_others = revoke_q.update({"is_revoked": True}, synchronize_session=False)
+
+    ip, _ = _extract_ip_and_device(request)
+    log_user_activity(
+        db,
+        current_user.id,
+        "password_changed",
+        f"Updated account password and signed out {revoked_others} other session(s)",
+        entity_type="security",
+        ip_address=ip,
+    )
+    create_notification_if_enabled(
+        db=db,
+        user_id=current_user.id,
+        title="Account Password Changed",
+        message=f"Your FinMate password was updated cleanly. {revoked_others} other device session(s) were signed out.",
+        notif_type="security",
+        action_url="/profile",
+        dedupe_key=f"pwd_changed:{datetime.datetime.utcnow().strftime('%Y-%m-%d-%H-%M')}",
+    )
     db.commit()
-    return {"message": "Password changed successfully"}
+    return {"message": "Password changed successfully", "revoked_other_sessions": revoked_others}
 
 
 @router.post("/forgot-password")
-def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
+def forgot_password(body: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    enforce_rate_limit(request, "auth_forgot", max_requests=15, window_seconds=60)
     email = body.email.lower().strip()
     user = db.query(User).filter(User.email == email).first()
     if not user:
@@ -520,7 +610,8 @@ def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/reset-password")
-def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
+def reset_password(body: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    enforce_rate_limit(request, "auth_reset", max_requests=15, window_seconds=60)
     email = body.email.lower().strip()
     user = db.query(User).filter(User.email == email).first()
     if not user:
@@ -529,10 +620,23 @@ def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
     if not body.reset_token or len(body.reset_token.strip()) < 4:
         raise HTTPException(status_code=400, detail="Invalid reset code or token")
 
-    if len(body.new_password) < 6:
-        raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
+    if not body.new_password or len(body.new_password.strip()) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
 
     user.hashed_password = hash_password(body.new_password)
+    db.query(UserSession).filter(
+        UserSession.user_id == user.id,
+        UserSession.is_revoked == False,
+    ).update({"is_revoked": True}, synchronize_session=False)
+    ip, _ = _extract_ip_and_device(request)
+    log_user_activity(
+        db,
+        user.id,
+        "password_reset",
+        "Password reset via recovery verification; all previous sessions invalidated",
+        entity_type="security",
+        ip_address=ip,
+    )
     db.commit()
 
     return {

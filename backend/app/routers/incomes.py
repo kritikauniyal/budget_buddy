@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.models import Income, IncomeCategory, User
-from app.dependencies.auth import get_current_user
+from app.dependencies.auth import require_registered_user
 from app.services.activity_service import log_user_activity
 from pydantic import BaseModel
 
@@ -31,7 +31,7 @@ class IncomeOut(BaseModel):
 @router.get("", response_model=List[IncomeOut])
 def get_incomes(
     search: Optional[str] = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db)
 ):
     user = current_user
@@ -64,7 +64,7 @@ def get_incomes(
 @router.post("", response_model=IncomeOut)
 def create_income(
     item: IncomeCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db)
 ):
     user = current_user
@@ -123,7 +123,7 @@ def create_income(
 @router.delete("/{income_id}")
 def delete_income(
     income_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db)
 ):
     user = current_user
@@ -151,7 +151,7 @@ def delete_income(
 def update_income(
     income_id: int,
     item: IncomeCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db)
 ):
     user = current_user

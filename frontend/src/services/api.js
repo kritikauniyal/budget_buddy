@@ -1,7 +1,6 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL !== undefined
-    ? import.meta.env.VITE_API_BASE_URL
-    : "";
+import { getApiBaseUrl } from "../lib/appConfig";
+
+const API_BASE_URL = getApiBaseUrl();
 
 // Standard request helper with JSON parsing, HTTP-only cookie support, and error handling
 async function request(endpoint, options = {}) {
@@ -20,16 +19,28 @@ async function request(endpoint, options = {}) {
       ...options,
       headers,
     });
-  } catch (err) {
-    throw new Error(
+  } catch {
+    const netErr = new Error(
       import.meta.env.PROD
         ? "Unable to connect to the backend server. Please verify your connection or try refreshing."
         : "Backend server is not running on port 8000. Please start your backend using 'python run.py' in the backend folder."
     );
+    netErr.isNetwork = true;
+    throw netErr;
   }
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
+    if (
+      response.status === 401 &&
+      typeof window !== "undefined" &&
+      localStorage.getItem("budget_buddy_token") &&
+      !endpoint.includes("/api/auth/login") &&
+      !endpoint.includes("/api/auth/register") &&
+      !endpoint.includes("/api/auth/google")
+    ) {
+      window.dispatchEvent(new CustomEvent("finmate-session-revoked", { detail: { detail: errorData.detail || "Session expired or revoked" } }));
+    }
     throw new Error(errorData.detail || `Request failed with status ${response.status}`);
   }
 
@@ -152,10 +163,21 @@ export const api = {
     return await request(`/api/dashboard/category-analytics?period=${encodeURIComponent(period)}`);
   },
 
+  getUnusualSpendingAlerts: async () => {
+    return await request("/api/dashboard/unusual-spending-alerts");
+  },
+
+  dismissUnusualSpendingAlert: async (alertId) => {
+    return await request(`/api/dashboard/unusual-spending-alerts/${alertId}/dismiss`, {
+      method: "POST",
+    });
+  },
+
   // Unified Transactions Ledger API
   getTransactions: async (params = {}) => {
     const q = [];
     if (params.type_filter) q.push(`type_filter=${encodeURIComponent(params.type_filter)}`);
+    if (params.payment_method) q.push(`payment_method=${encodeURIComponent(params.payment_method)}`);
     if (params.search) q.push(`search=${encodeURIComponent(params.search)}`);
     if (params.page) q.push(`page=${params.page}`);
     if (params.limit) q.push(`limit=${params.limit}`);
@@ -225,9 +247,11 @@ export const api = {
     return await request(`/api/expenses${qs}`);
   },
 
-  addExpense: async (expenseData) => {
+  addExpense: async (expenseData, idempotencyKey = null) => {
+    const key = idempotencyKey || expenseData?.client_request_id;
     return await request("/api/expenses", {
       method: "POST",
+      headers: key ? { "Idempotency-Key": key } : {},
       body: JSON.stringify(expenseData),
     });
   },
@@ -370,8 +394,18 @@ export const api = {
     });
   },
 
-  getAccountActivity: async (page = 1, limit = 30) => {
-    return await request(`/api/auth/activity?page=${page}&limit=${limit}`);
+  getAccountActivity: async (page = 1, limit = 30, categoryFilter = "") => {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (categoryFilter) qs.set("category_filter", categoryFilter);
+    return await request(`/api/auth/activity?${qs.toString()}`);
+  },
+
+  deleteReceipt: async (receiptUrl) => {
+    const filename = String(receiptUrl || "").split("?")[0].split("/").pop();
+    if (!filename) return;
+    return await request(`/api/upload/receipts/${encodeURIComponent(filename)}`, {
+      method: "DELETE",
+    });
   },
 
   getAuthorizedReceiptUrl: (receiptUrl, download = false) => {
@@ -428,6 +462,8 @@ export const api = {
     if (opts.groupId) parts.push(`group_id=${encodeURIComponent(opts.groupId)}`);
     if (opts.category) parts.push(`category=${encodeURIComponent(opts.category)}`);
     if (opts.paymentMethod) parts.push(`payment_method=${encodeURIComponent(opts.paymentMethod)}`);
+    const cur = opts.currency || localStorage.getItem("budget_buddy_currency") || "";
+    if (cur) parts.push(`currency=${encodeURIComponent(cur)}`);
     if (includeToken) {
       const token = localStorage.getItem("budget_buddy_token") || "";
       if (token) parts.push(`token=${encodeURIComponent(token)}`);
@@ -453,6 +489,41 @@ export const api = {
   getReportPdfUrl: (optsOrPeriod = "this_month", startDate = "", endDate = "") => {
     const qs = api._buildReportQs(optsOrPeriod, startDate, endDate, true);
     return `${API_BASE_URL}/api/reports/export/pdf?${qs}`;
+  },
+
+  downloadReportFile: async (format = "pdf", opts = {}) => {
+    const cleanFmt = String(format || "pdf").toLowerCase();
+    const qs = api._buildReportQs(opts, "", "", false);
+    const token = localStorage.getItem("budget_buddy_token");
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const url = `${API_BASE_URL}/api/reports/export/${cleanFmt}?${qs}`;
+
+    const response = await fetch(url, {
+      method: "GET",
+      credentials: "include",
+      headers,
+    });
+
+    if (!response.ok) {
+      const errJson = await response.json().catch(() => ({}));
+      throw new Error(errJson.detail || `Failed to export ${cleanFmt.toUpperCase()} report`);
+    }
+
+    const blob = await response.blob();
+    const cd = response.headers.get("Content-Disposition") || "";
+    const match = cd.match(/filename=([^;]+)/i);
+    const ext = cleanFmt === "excel" ? "xlsx" : cleanFmt;
+    const filename = (match && match[1].replace(/["']/g, "").trim()) || `finmate_${opts.mode || "personal"}_report.${ext}`;
+
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+    return filename;
   },
 
   // Notifications API
@@ -490,6 +561,18 @@ export const api = {
   markAllNotificationsRead: async () => {
     return await request("/api/notifications/read-all", {
       method: "PUT",
+    });
+  },
+
+  deleteNotification: async (id) => {
+    return await request(`/api/notifications/${id}`, {
+      method: "DELETE",
+    });
+  },
+
+  clearReadNotifications: async () => {
+    return await request("/api/notifications/clear-read", {
+      method: "DELETE",
     });
   },
 
@@ -543,9 +626,11 @@ export const api = {
     return await request(`/api/groups/${groupId}/expenses`);
   },
 
-  addGroupExpense: async (groupId, data) => {
+  addGroupExpense: async (groupId, data, idempotencyKey = null) => {
+    const key = idempotencyKey || data?.client_request_id;
     return await request(`/api/groups/${groupId}/expenses`, {
       method: "POST",
+      headers: key ? { "Idempotency-Key": key } : {},
       body: JSON.stringify(data),
     });
   },
@@ -563,9 +648,29 @@ export const api = {
     });
   },
 
+  updateGroupExpense: async (groupId, expenseId, data) => {
+    return await request(`/api/groups/${groupId}/expenses/${expenseId}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+
   cancelPendingGroupExpense: async (groupId, expenseId) => {
     return await request(`/api/groups/${groupId}/expenses/${expenseId}/cancel`, {
       method: "POST",
+    });
+  },
+
+  approvePendingGroupExpense: async (groupId, expenseId) => {
+    return await request(`/api/groups/${groupId}/expenses/${expenseId}/approve`, {
+      method: "POST",
+    });
+  },
+
+  rejectPendingGroupExpense: async (groupId, expenseId, note = "") => {
+    return await request(`/api/groups/${groupId}/expenses/${expenseId}/reject`, {
+      method: "POST",
+      body: JSON.stringify(note ? { note } : {}),
     });
   },
 
@@ -581,10 +686,24 @@ export const api = {
     return await request(`/api/groups/${groupId}/balances`);
   },
 
-  recordGroupSettlement: async (groupId, data) => {
+  recordGroupSettlement: async (groupId, data, idempotencyKey = null) => {
+    const key = idempotencyKey || data?.client_request_id;
     return await request(`/api/groups/${groupId}/settle`, {
       method: "POST",
+      headers: key ? { "Idempotency-Key": key } : {},
       body: JSON.stringify(data),
+    });
+  },
+
+  confirmGroupSettlement: async (groupId, settlementId) => {
+    return await request(`/api/groups/${groupId}/settlements/${settlementId}/confirm`, {
+      method: "POST",
+    });
+  },
+
+  cancelGroupSettlement: async (groupId, settlementId) => {
+    return await request(`/api/groups/${groupId}/settlements/${settlementId}/cancel`, {
+      method: "POST",
     });
   },
 
@@ -720,6 +839,10 @@ export const api = {
 
   getRecurringHistory: async (id) => {
     return await request(`/api/recurring/${id}/history`);
+  },
+
+  getAllRecurringExecutions: async () => {
+    return await request("/api/recurring/executions");
   },
 };
 

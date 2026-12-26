@@ -15,7 +15,8 @@ from app.models.models import (
     User,
 )
 
-from app.services.activity_service import is_notification_enabled
+from app.services.activity_service import create_notification_if_enabled, is_notification_enabled
+from app.services.master_report_service import dispatch_monthly_master_reports
 from app.services.recurring_scheduler import process_due_recurring_expenses
 
 logger = logging.getLogger("finmate.reminders")
@@ -213,20 +214,17 @@ def process_due_pending_reminders(
         )
         action_url = f"/groups/{exp.group_id}?tab=expenses&pending_expense={exp.id}"
 
-        note_id = None
-        if is_notification_enabled(db, rem.recipient_user_id, "pending_reminders"):
-            note = Notification(
-                user_id=rem.recipient_user_id,
-                title=title[:150],
-                message=message[:255],
-                type=note_type,
-                action_url=action_url,
-                is_read=False,
-                created_at=current_time,
-            )
-            db.add(note)
-            db.flush()
-            note_id = note.id
+        note = create_notification_if_enabled(
+            db=db,
+            user_id=rem.recipient_user_id,
+            title=title[:150],
+            message=message[:255],
+            notif_type=note_type,
+            action_url=action_url,
+            pref_field="pending_reminders",
+            dedupe_key=f"pend_rem:{rem.id}",
+        )
+        note_id = note.id if note else None
 
         db.query(GroupExpenseReminder).filter(GroupExpenseReminder.id == rem.id).update(
             {"notification_id": note_id, "message": message[:255]},
@@ -245,8 +243,9 @@ def _scheduler_loop(stop_event: threading.Event):
         try:
             res = process_due_pending_reminders(db)
             rec_res = process_due_recurring_expenses(db)
-            if res["sent"] > 0 or res["cancelled"] > 0 or rec_res["executed"] > 0:
-                logger.info("Background worker cycle: reminders=%s recurring=%s", res, rec_res)
+            mr_res = dispatch_monthly_master_reports(db)
+            if res["sent"] > 0 or res["cancelled"] > 0 or rec_res["executed"] > 0 or mr_res.get("sent", 0) > 0:
+                logger.info("Background worker cycle: reminders=%s recurring=%s master_report=%s", res, rec_res, mr_res)
         except Exception as exc:
             logger.warning("Pending expense reminder cycle skipped: %s", exc)
             try:

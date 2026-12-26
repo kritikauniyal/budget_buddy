@@ -137,7 +137,7 @@ def get_group_inbox(
     if status_filter and status_filter.lower().strip() == "cancelled":
         ge_query = ge_query.filter(GroupExpense.status == "cancelled")
     else:
-        ge_query = ge_query.filter(GroupExpense.status.in_(["pending_amount", "confirmed"]))
+        ge_query = ge_query.filter(GroupExpense.status.in_(["pending_amount", "pending_approval", "confirmed"]))
 
     group_expenses = ge_query.order_by(GroupExpense.expense_date.desc(), GroupExpense.id.desc()).all()
 
@@ -188,6 +188,9 @@ def get_group_inbox(
             if raw_status == "pending_amount":
                 exp_status = "pending_amount"
                 pay_label = "Pending Amount"
+            elif raw_status == "pending_approval":
+                exp_status = "pending_approval"
+                pay_label = "Pending Approval"
             elif raw_status == "cancelled":
                 exp_status = "cancelled"
                 pay_label = "Cancelled"

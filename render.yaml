@@ -12,5 +12,23 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: APP_TIMEZONE
+        value: Asia/Kolkata
+      - key: PENDING_REMINDER_1_HOURS
+        value: "24"
+      - key: PENDING_REMINDER_2_HOURS
+        value: "48"
+      - key: PENDING_REMINDER_3_HOURS
+        value: "72"
+      - key: PENDING_REMINDER_POLL_SECONDS
+        value: "60"
       - key: NODE_VERSION
         value: 20

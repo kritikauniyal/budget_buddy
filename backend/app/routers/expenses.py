@@ -1,19 +1,44 @@
 import datetime
 from decimal import Decimal
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Header
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from app.database import get_db
 from app.models.models import Expense, ExpenseCategory, User
-from app.dependencies.auth import get_current_user
-from app.routers.uploads import link_attachment_record
-from app.services.duplicate_detector import find_duplicate_personal_expenses
+from app.dependencies.auth import require_registered_user
+from app.routers.uploads import link_attachment_record, delete_attachment_if_unreferenced
+from app.services.duplicate_detector import (
+    find_duplicate_personal_expenses,
+    get_cached_idempotent_response,
+    save_idempotent_response,
+)
 from app.services.smart_alerts import evaluate_budget_alerts, evaluate_unusual_spending
 from app.services.activity_service import log_user_activity
 
 router = APIRouter(prefix="/api/expenses", tags=["Expense Management"])
+
+ALLOWED_PAYMENT_METHODS = {
+    "cash": "Cash",
+    "upi": "UPI",
+    "bank transfer": "Bank Transfer",
+    "debit card": "Debit Card",
+    "credit card": "Credit Card",
+    "other": "Other",
+}
+
+
+def _normalize_payment_method(pm: Optional[str], default: str = "Cash") -> str:
+    if not pm or not pm.strip():
+        return default
+    canonical = ALLOWED_PAYMENT_METHODS.get(pm.strip().lower())
+    if not canonical:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported payment method. Allowed: Cash, UPI, Bank Transfer, Debit Card, Credit Card, Other.",
+        )
+    return canonical
 
 
 class ExpenseInput(BaseModel):
@@ -24,6 +49,7 @@ class ExpenseInput(BaseModel):
     description: Optional[str] = None
     transaction_date: Optional[str] = None
     receipt_url: Optional[str] = None
+    client_request_id: Optional[str] = None
 
 
 class ExpenseDuplicateCheckIn(BaseModel):
@@ -55,7 +81,7 @@ def get_expenses(
     search: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db),
 ):
     user = current_user
@@ -110,7 +136,7 @@ def get_expenses(
 @router.post("/check-duplicate")
 def check_personal_expense_duplicate(
     body: ExpenseDuplicateCheckIn,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db),
 ):
     tx_date = datetime.date.today()
@@ -135,11 +161,18 @@ def check_personal_expense_duplicate(
 @router.post("", response_model=ExpenseDetailOut)
 def create_expense_item(
     item: ExpenseInput,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     if item.amount <= 0:
         raise HTTPException(status_code=400, detail="Amount must be greater than 0")
+
+    idem_key = (idempotency_key or item.client_request_id or "").strip()
+    if idem_key:
+        cached = get_cached_idempotent_response(db, current_user.id, "personal", idem_key)
+        if cached:
+            return ExpenseDetailOut(**cached)
 
     user = current_user
     category = None
@@ -160,19 +193,20 @@ def create_expense_item(
         except ValueError:
             pass
 
+    clean_pm = _normalize_payment_method(item.payment_method, default="Cash")
     new_expense = Expense(
         user_id=user.id,
         category_id=category.id if category else None,
         amount=item.amount,
-        payment_method=item.payment_method or "Cash",
+        payment_method=clean_pm,
         description=item.description or (category.name if category else "Expense"),
         transaction_date=tx_date,
-        receipt_url=item.receipt_url,
+        receipt_url=item.receipt_url or None,
     )
     db.add(new_expense)
     db.flush()
 
-    link_attachment_record(db, item.receipt_url, "expense", new_expense.id)
+    link_attachment_record(db, item.receipt_url, "expense", new_expense.id, owner_user_id=user.id)
     log_user_activity(
         db,
         user.id,
@@ -191,7 +225,7 @@ def create_expense_item(
     except Exception:
         pass
 
-    return ExpenseDetailOut(
+    out_payload = ExpenseDetailOut(
         id=new_expense.id,
         amount=float(new_expense.amount),
         category_id=new_expense.category_id,
@@ -204,12 +238,15 @@ def create_expense_item(
         transaction_date_iso=new_expense.transaction_date.strftime("%Y-%m-%d"),
         receipt_url=new_expense.receipt_url,
     )
+    if idem_key:
+        save_idempotent_response(db, user.id, "personal", idem_key, new_expense.id, out_payload.model_dump())
+    return out_payload
 
 
 @router.delete("/{expense_id}")
 def delete_expense(
     expense_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db),
 ):
     user = current_user
@@ -219,7 +256,12 @@ def delete_expense(
 
     desc = exp.description
     amt = float(exp.amount)
+    exp_date = exp.transaction_date
+    exp_cat_id = exp.category_id
+    old_receipt = exp.receipt_url
     db.delete(exp)
+    db.flush()
+    delete_attachment_if_unreferenced(db, old_receipt)
     log_user_activity(
         db,
         user.id,
@@ -229,6 +271,13 @@ def delete_expense(
         entity_id=expense_id,
     )
     db.commit()
+
+    if exp_date:
+        try:
+            evaluate_budget_alerts(db, user.id, exp_date.month, exp_date.year)
+            evaluate_unusual_spending(db, user.id, exp_cat_id, exp_date)
+        except Exception:
+            pass
     return {"message": "Expense deleted successfully"}
 
 
@@ -236,13 +285,15 @@ def delete_expense(
 def update_expense(
     expense_id: int,
     item: ExpenseInput,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db),
 ):
     user = current_user
     exp = db.query(Expense).filter(Expense.id == expense_id, Expense.user_id == user.id).first()
     if not exp:
         raise HTTPException(status_code=404, detail="Expense record not found")
+
+    old_date = exp.transaction_date
 
     if item.category_name:
         category = db.query(ExpenseCategory).filter(ExpenseCategory.name.ilike(item.category_name)).first()
@@ -254,11 +305,16 @@ def update_expense(
     if item.description is not None:
         exp.description = item.description
     if item.payment_method:
-        exp.payment_method = item.payment_method
+        exp.payment_method = _normalize_payment_method(item.payment_method, default=exp.payment_method or "Cash")
+    old_receipt = exp.receipt_url
     if item.receipt_url is not None:
-        exp.receipt_url = item.receipt_url or None
-        if exp.receipt_url:
-            link_attachment_record(db, exp.receipt_url, "expense", exp.id)
+        new_receipt = item.receipt_url.strip() or None
+        if new_receipt and new_receipt != old_receipt:
+            link_attachment_record(db, new_receipt, "expense", exp.id, owner_user_id=user.id)
+        exp.receipt_url = new_receipt
+        db.flush()
+        if old_receipt and old_receipt != new_receipt:
+            delete_attachment_if_unreferenced(db, old_receipt)
     if item.transaction_date:
         try:
             exp.transaction_date = datetime.datetime.strptime(item.transaction_date, "%Y-%m-%d").date()
@@ -277,6 +333,8 @@ def update_expense(
     db.refresh(exp)
 
     try:
+        if old_date and (old_date.month, old_date.year) != (exp.transaction_date.month, exp.transaction_date.year):
+            evaluate_budget_alerts(db, user.id, old_date.month, old_date.year)
         evaluate_budget_alerts(db, user.id, exp.transaction_date.month, exp.transaction_date.year)
         evaluate_unusual_spending(db, user.id, exp.category_id, exp.transaction_date)
     except Exception:

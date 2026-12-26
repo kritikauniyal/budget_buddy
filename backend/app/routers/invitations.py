@@ -27,6 +27,7 @@ from app.schemas.schemas import (
     GuestRestoreRequest
 )
 from app.dependencies.auth import get_current_user, get_optional_current_user
+from app.services.activity_service import create_notification_if_enabled, log_user_activity
 from app.utils.security import (
     create_access_token,
     hash_password,
@@ -46,24 +47,42 @@ def mask_internal_email(email: Optional[str], is_guest: bool) -> str:
     return email
 
 
-def get_frontend_base_url(request: Request) -> str:
-    """Dynamically resolves the frontend base URL from the caller's origin, referer, or app configuration."""
+def _is_non_public_origin(url: Optional[str]) -> bool:
+    if not url:
+        return True
+    low = url.strip().lower()
+    if low.startswith(("capacitor://", "ionic://", "file://")):
+        return True
+    parsed = urlparse(low if "://" in low else f"https://{low}")
+    host = (parsed.hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "0.0.0.0", "") or host.startswith("192.168.")
+
+
+def get_frontend_base_url(request: Request, db: Session | None = None) -> str:
+    """Dynamically resolves the public web URL, ignoring native WebView origins (capacitor://localhost)."""
+    from app.services.vault_service import get_runtime_integration_values
+
+    app_cfg = get_runtime_integration_values(db, "app_security")
+    vault_public_url = (app_cfg.get("public_app_url") or "").strip()
+    if vault_public_url and not _is_non_public_origin(vault_public_url):
+        return vault_public_url.rstrip("/")
+
     origin = request.headers.get("origin")
     referer = request.headers.get("referer")
     host = request.headers.get("host")
 
-    if origin and not "192.168." in origin:
+    if origin and not _is_non_public_origin(origin):
         return origin.rstrip("/")
-    if referer and not "192.168." in referer:
+    if referer and not _is_non_public_origin(referer):
         parsed = urlparse(referer)
         if parsed.scheme and parsed.netloc:
             return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
-    if host and not host.startswith("192.168."):
+    if host and not _is_non_public_origin(host):
         proto = request.headers.get("x-forwarded-proto", "https" if "onrender.com" in host else "http")
         return f"{proto}://{host}".rstrip("/")
-    if settings.FRONTEND_URL and not "192.168." in settings.FRONTEND_URL:
+    if settings.FRONTEND_URL and not _is_non_public_origin(settings.FRONTEND_URL):
         return settings.FRONTEND_URL.rstrip("/")
-    return "http://localhost:5173"
+    return "https://budget-buddy-6b2y.onrender.com"
 
 
 def identify_or_create_invited_user(
@@ -208,22 +227,27 @@ def create_targeted_invitation(
         db.add(inv)
         db.flush()
 
-    # Notify registered user inside the app
+    # Notify registered user inside the app (preference & dedupe aware)
     if is_registered and target_user.id != inviter.id:
-        notif = db.query(Notification).filter(
-            Notification.user_id == target_user.id,
-            Notification.type == "group_invite",
-            Notification.action_url == f"/invite/{inv.token}"
-        ).first()
-        if not notif:
-            db.add(Notification(
-                user_id=target_user.id,
-                title=f"Invitation to join '{group.name}'",
-                message=f"{inviter.full_name} invited you to join the group '{group.name}'.",
-                type="group_invite",
-                action_url=f"/invite/{inv.token}"
-            ))
+        create_notification_if_enabled(
+            db=db,
+            user_id=target_user.id,
+            title=f"Invitation to join '{group.name}'",
+            message=f"{inviter.full_name} invited you to join the group '{group.name}'.",
+            notif_type="group_invite",
+            action_url=f"/invite/{inv.token}",
+            pref_field="group_updates",
+            dedupe_key=f"grp_inv_sent:{inv.id}:{target_user.id}",
+        )
 
+    log_user_activity(
+        db,
+        inviter.id,
+        "invitation_sent",
+        f"Invited {target_user.full_name} to '{group.name}'",
+        entity_type="invitation",
+        entity_id=inv.id,
+    )
     db.commit()
     db.refresh(inv)
 
@@ -822,13 +846,24 @@ def accept_invitation(
         inv.accepted_at = now
 
         if inv.invited_by != invited_user.id:
-            db.add(Notification(
+            create_notification_if_enabled(
+                db=db,
                 user_id=inv.invited_by,
                 title=f"New Guest Joined {group.name}",
                 message=f"{invited_user.full_name} accepted your invitation and joined '{group.name}'!",
-                type="group_invite",
-                action_url=f"/groups/{group.id}"
-            ))
+                notif_type="group_invite",
+                action_url=f"/groups/{group.id}",
+                pref_field="group_updates",
+                dedupe_key=f"grp_inv_acc:{inv.id}:{invited_user.id}",
+            )
+        log_user_activity(
+            db,
+            invited_user.id,
+            "invitation_accepted",
+            f"Joined '{group.name}' as guest via invitation",
+            entity_type="invitation",
+            entity_id=inv.id,
+        )
 
         db.commit()
 
@@ -901,13 +936,24 @@ def accept_invitation(
         inv.accepted_at = now
 
     if inv.invited_by != current_user.id:
-        db.add(Notification(
+        create_notification_if_enabled(
+            db=db,
             user_id=inv.invited_by,
             title=f"New Member Joined {group.name}",
             message=f"{current_user.full_name} accepted your invitation and joined '{group.name}'!",
-            type="group_invite",
-            action_url=f"/groups/{group.id}"
-        ))
+            notif_type="group_invite",
+            action_url=f"/groups/{group.id}",
+            pref_field="group_updates",
+            dedupe_key=f"grp_inv_acc:{inv.id}:{current_user.id}",
+        )
+    log_user_activity(
+        db,
+        current_user.id,
+        "invitation_accepted",
+        f"Accepted invitation and joined '{group.name}'",
+        entity_type="invitation",
+        entity_id=inv.id,
+    )
 
     db.commit()
 
@@ -996,13 +1042,24 @@ def guest_join_group(
         inv.accepted_at = now
 
     if inv.invited_by:
-        db.add(Notification(
+        create_notification_if_enabled(
+            db=db,
             user_id=inv.invited_by,
             title=f"New Guest Joined {group.name}",
             message=f"{guest_user.full_name} accepted your invitation and joined '{group.name}'!",
-            type="group_invite",
-            action_url=f"/groups/{group.id}"
-        ))
+            notif_type="group_invite",
+            action_url=f"/groups/{group.id}",
+            pref_field="group_updates",
+            dedupe_key=f"grp_inv_acc:{inv.id}:{guest_user.id}",
+        )
+    log_user_activity(
+        db,
+        guest_user.id,
+        "invitation_accepted",
+        f"Joined '{group.name}' via invitation link",
+        entity_type="invitation",
+        entity_id=inv.id,
+    )
 
     db.commit()
 
@@ -1131,13 +1188,25 @@ def decline_invitation(
     if inv.invited_by and (not current_user or inv.invited_by != current_user.id):
         group = db.query(Group).filter(Group.id == inv.group_id).first()
         group_name = group.name if group else "Group"
-        db.add(Notification(
+        create_notification_if_enabled(
+            db=db,
             user_id=inv.invited_by,
             title="Invitation Declined",
             message=f"{decliner_name} declined the invitation to join '{group_name}'.",
-            type="group_invite",
-            action_url=f"/groups/{inv.group_id}"
-        ))
+            notif_type="group_invite",
+            action_url=f"/groups/{inv.group_id}",
+            pref_field="group_updates",
+            dedupe_key=f"grp_inv_dec:{inv.id}",
+        )
+        if current_user:
+            log_user_activity(
+                db,
+                current_user.id,
+                "invitation_declined",
+                f"Declined invitation to '{group_name}'",
+                entity_type="invitation",
+                entity_id=inv.id,
+            )
         db.commit()
 
     return {
@@ -1165,6 +1234,14 @@ def cancel_invitation_by_token(
         raise HTTPException(status_code=403, detail="Not authorized to cancel this invitation")
 
     inv.status = "cancelled"
+    log_user_activity(
+        db,
+        current_user.id,
+        "invitation_cancelled",
+        f"Cancelled group invitation #{inv.id}",
+        entity_type="invitation",
+        entity_id=inv.id,
+    )
     db.commit()
     return {"success": True, "message": "Invitation cancelled successfully"}
 
@@ -1188,5 +1265,13 @@ def cancel_invitation(
         raise HTTPException(status_code=403, detail="Not authorized to cancel this invitation")
 
     inv.status = "cancelled"
+    log_user_activity(
+        db,
+        current_user.id,
+        "invitation_cancelled",
+        f"Cancelled group invitation #{inv.id}",
+        entity_type="invitation",
+        entity_id=inv.id,
+    )
     db.commit()
     return {"success": True, "message": "Invitation cancelled successfully"}

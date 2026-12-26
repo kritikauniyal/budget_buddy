@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.models import ExpenseCategory, IncomeCategory, Expense, Income, User
-from app.dependencies.auth import get_current_user
+from app.dependencies.auth import get_current_user, require_registered_user
 from app.routers.dashboard import ensure_initial_seed
 from pydantic import BaseModel
 
@@ -70,7 +70,7 @@ def get_categories(
 @router.post("", response_model=CategoryOut)
 def create_category(
     item: CategoryCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db)
 ):
     user = current_user
@@ -93,7 +93,7 @@ def create_category(
 def delete_category(
     category_id: int,
     type: str = "expense",
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_registered_user),
     db: Session = Depends(get_db)
 ):
     user = current_user

@@ -8,12 +8,13 @@ echo "==> Preparing production build for Render..."
 if command -v npm &> /dev/null; then
   echo "==> Building fresh frontend bundle with npm..."
   npm --prefix frontend install
-  npm --prefix frontend run build
+  RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 UV_THREADPOOL_SIZE=1 npm --prefix frontend run build
 else
   echo "==> npm command not found; using committed frontend dist assets."
 fi
 
-# Ensure static dist folder exists in backend for reliable serving
+# Ensure static dist folder exists cleanly in backend without stale hashed chunks
+rm -rf backend/app/static/dist
 mkdir -p backend/app/static/dist
 if [ -d "frontend/dist" ]; then
   echo "==> Syncing frontend dist to backend static..."

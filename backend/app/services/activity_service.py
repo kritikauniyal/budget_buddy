@@ -8,8 +8,28 @@ from app.models.models import (
     NotificationPreference,
     UserActivityLog,
 )
+from app.services.notification_dispatcher import dispatch_notification_channels
 
-_REDACTED_KEYS = {"password", "hashed_password", "token", "secret", "id_token", "reset_token", "recovery_code"}
+_REDACTED_KEYS = {
+    "password",
+    "hashed_password",
+    "current_password",
+    "new_password",
+    "token",
+    "access_token",
+    "refresh_token",
+    "secret",
+    "client_secret",
+    "api_key",
+    "id_token",
+    "reset_token",
+    "reset_code",
+    "recovery_code",
+    "otp",
+    "authorization",
+    "cookie",
+    "bb_guest_session",
+}
 
 
 def _sanitize_metadata(metadata: Optional[dict]) -> Optional[str]:
@@ -50,19 +70,53 @@ def create_notification_if_enabled(
     notif_type: str = "info",
     action_url: Optional[str] = None,
     pref_field: Optional[str] = None,
+    dedupe_key: Optional[str] = None,
+    dedupe_window_minutes: Optional[int] = None,
 ) -> Optional[Notification]:
     if not is_notification_enabled(db, user_id, pref_field):
         return None
+
+    clean_title = title[:150]
+    clean_msg = message[:255]
+    clean_dedupe = dedupe_key[:120] if dedupe_key else None
+    now = datetime.datetime.utcnow()
+
+    if clean_dedupe:
+        q = db.query(Notification).filter(
+            Notification.user_id == user_id,
+            Notification.dedupe_key == clean_dedupe,
+        )
+        if dedupe_window_minutes is not None:
+            q = q.filter(Notification.created_at >= now - datetime.timedelta(minutes=dedupe_window_minutes))
+        if q.first():
+            return None
+    else:
+        recent_cutoff = now - datetime.timedelta(minutes=5)
+        if db.query(Notification).filter(
+            Notification.user_id == user_id,
+            Notification.type == notif_type,
+            Notification.title == clean_title,
+            Notification.message == clean_msg,
+            Notification.created_at >= recent_cutoff,
+        ).first():
+            return None
+
     note = Notification(
         user_id=user_id,
-        title=title[:150],
-        message=message[:255],
+        title=clean_title,
+        message=clean_msg,
         type=notif_type,
         action_url=action_url,
+        dedupe_key=clean_dedupe,
         is_read=False,
-        created_at=datetime.datetime.utcnow(),
+        created_at=now,
     )
     db.add(note)
+    db.flush()
+    try:
+        dispatch_notification_channels(db, note)
+    except Exception:
+        pass
     return note
 
 

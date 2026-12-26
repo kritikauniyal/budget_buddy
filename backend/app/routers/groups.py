@@ -3,7 +3,7 @@ import uuid
 import datetime
 from decimal import Decimal
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Header
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -15,6 +15,7 @@ from app.models.models import (
     GroupMember,
     GroupInvitation,
     GroupExpense,
+    GroupExpenseApproval,
     GroupExpenseSplit,
     GroupExpenseReminder,
     GroupSettlement,
@@ -29,6 +30,7 @@ from app.schemas.schemas import (
     GroupMemberOut,
     GroupExpenseCreate,
     GroupExpenseConfirmRequest,
+    GroupExpenseMetadataUpdate,
     GroupExpenseOut,
     GroupExpenseSplitOut,
     GroupSettlementCreate,
@@ -45,9 +47,14 @@ from app.services.pending_reminders import (
     schedule_pending_expense_reminders,
     cancel_pending_expense_reminders,
 )
-from app.services.duplicate_detector import find_duplicate_group_expenses
+from app.services.duplicate_detector import (
+    find_duplicate_group_expenses,
+    get_cached_idempotent_response,
+    save_idempotent_response,
+)
 from app.services.activity_service import create_notification_if_enabled, log_user_activity
-from app.routers.uploads import link_attachment_record
+from app.routers.uploads import link_attachment_record, delete_attachment_if_unreferenced
+from app.routers.expenses import _normalize_payment_method
 
 router = APIRouter(prefix="/api/groups", tags=["Group Expense Sharing"])
 
@@ -159,12 +166,24 @@ def _build_splits_for_expense(
     return split_objects
 
 
+def _effective_required_approvals(grp: Optional[Group], active_member_count: int) -> int:
+    """Computes effective member approvals required without deadlocking 1-member groups."""
+    configured = int(grp.required_approvals) if (grp and grp.required_approvals is not None) else 1
+    if configured <= 0 or active_member_count <= 1:
+        return 0
+    return min(configured, active_member_count - 1)
+
+
 def _build_group_expense_out(
     expense: GroupExpense,
     user_map: dict,
     cat_map: dict,
     splits_list: List[GroupExpenseSplitOut],
     reminder_stage_sent: int = 0,
+    approvals_list: Optional[List[GroupExpenseApproval]] = None,
+    required_approvals_cfg: int = 1,
+    active_member_count: int = 1,
+    current_user_id: Optional[int] = None,
 ) -> GroupExpenseOut:
     payer = user_map.get(expense.paid_by)
     reporter_id = expense.reported_by or expense.paid_by
@@ -172,6 +191,33 @@ def _build_group_expense_out(
     confirmer = user_map.get(expense.confirmed_by) if expense.confirmed_by else None
     cat = cat_map.get(expense.category_id)
     is_overdue, hours_pending = _pending_meta(expense)
+
+    ap_rows = approvals_list or []
+    approved_rows = [a for a in ap_rows if a.decision == "approved"]
+    my_row = next((a for a in ap_rows if current_user_id is not None and a.user_id == current_user_id), None)
+    max_other = max(0, active_member_count - 1)
+    if required_approvals_cfg <= 0 or max_other == 0:
+        eff_req = 0
+    else:
+        eff_req = min(required_approvals_cfg, max_other)
+    if (expense.status or "") == "pending_approval" and eff_req == 0:
+        eff_req = 1
+    can_approve_now = (
+        (expense.status or "") == "pending_approval"
+        and current_user_id is not None
+        and current_user_id != reporter_id
+    )
+    approvers_out = [
+        {
+            "user_id": a.user_id,
+            "user_name": "You"
+            if (current_user_id is not None and a.user_id == current_user_id)
+            else (user_map[a.user_id].full_name if a.user_id in user_map else "Member"),
+            "decision": a.decision,
+            "note": a.note or "",
+        }
+        for a in ap_rows
+    ]
 
     rep_ts = expense.reported_at or expense.created_at
     return GroupExpenseOut(
@@ -204,6 +250,11 @@ def _build_group_expense_out(
         is_overdue=is_overdue,
         hours_pending=hours_pending,
         reminder_stage_sent=reminder_stage_sent,
+        approvals_count=len(approved_rows),
+        required_approvals=eff_req,
+        my_approval=my_row.decision if my_row else None,
+        can_approve=can_approve_now,
+        approvers=approvers_out,
         created_at=expense.created_at.strftime("%b %d, %Y") if expense.created_at else "",
     )
 
@@ -254,8 +305,11 @@ def calculate_net_balances(db: Session, group_id: int):
             GroupExpenseSplit.group_expense_id.in_(expense_ids)
         ).all()
 
-    # Settlements
-    settlements = db.query(GroupSettlement).filter(GroupSettlement.group_id == group_id).all()
+    # Settlements: ONLY confirmed/approved settlements reflect in settled net balances
+    settlements = [
+        st for st in db.query(GroupSettlement).filter(GroupSettlement.group_id == group_id).all()
+        if (st.status or "recorded").lower() == "confirmed"
+    ]
 
     paid_map = {uid: Decimal("0.00") for uid in user_ids}
     share_map = {uid: Decimal("0.00") for uid in user_ids}
@@ -357,6 +411,48 @@ def calculate_net_balances(db: Session, group_id: int):
     return total_expense, member_balances, suggested_settlements
 
 
+def _normalize_default_split_type(raw: Optional[str]) -> str:
+    clean = (raw or "equal").strip().lower()
+    if clean in ("equal", "percent", "exact", "parts"):
+        return clean
+    raise HTTPException(
+        status_code=400,
+        detail="Unsupported default split type. Allowed: equal, percent, exact, parts.",
+    )
+
+
+def _group_out(
+    grp: Group,
+    my_role: str,
+    member_count: int,
+    total_expense: float,
+    my_balance: float,
+    pending_count: int,
+    overdue_count: int,
+    created_invitations=None,
+) -> GroupOut:
+    return GroupOut(
+        id=grp.id,
+        name=grp.name,
+        description=grp.description,
+        group_type=grp.group_type,
+        image_url=grp.image_url,
+        currency=grp.currency,
+        required_approvals=int(grp.required_approvals if grp.required_approvals is not None else 1),
+        default_split_type=(getattr(grp, "default_split_type", None) or "equal"),
+        default_payment_method=(getattr(grp, "default_payment_method", None) or "UPI"),
+        created_by=grp.created_by,
+        created_at=grp.created_at.strftime("%b %d, %Y") if grp.created_at else "",
+        member_count=member_count,
+        my_role=my_role,
+        total_expense=total_expense,
+        my_balance=my_balance,
+        pending_count=pending_count,
+        overdue_count=overdue_count,
+        created_invitations=created_invitations,
+    )
+
+
 # -------------------------------------------------------------
 # GROUPS CRUD
 # -------------------------------------------------------------
@@ -376,6 +472,10 @@ def create_group(
 
     from app.routers.invitations import get_frontend_base_url, create_targeted_invitation
 
+    req_appr = max(0, min(50, int(group_in.required_approvals if group_in.required_approvals is not None else 1)))
+    def_split = _normalize_default_split_type(group_in.default_split_type)
+    def_pm = _normalize_payment_method(group_in.default_payment_method, default="UPI")
+
     # 1. Create Group
     new_group = Group(
         name=group_in.name.strip(),
@@ -383,6 +483,9 @@ def create_group(
         group_type=group_in.group_type or "Friends",
         image_url=group_in.image_url,
         currency=group_in.currency or "₹",
+        required_approvals=req_appr,
+        default_split_type=def_split,
+        default_payment_method=def_pm,
         created_by=current_user.id
     )
     db.add(new_group)
@@ -397,6 +500,14 @@ def create_group(
         status="active"
     )
     db.add(admin_member)
+    log_user_activity(
+        db,
+        current_user.id,
+        "group_created",
+        f"Created group '{new_group.name}'",
+        entity_type="group",
+        entity_id=new_group.id,
+    )
     db.commit()
 
     # 3. Handle initial friends / contacts to invite (supports name-only guest invites like 'Chhotu', email, or phone)
@@ -422,20 +533,15 @@ def create_group(
             if inv_out:
                 created_invites.append(inv_out.model_dump())
 
-    return GroupOut(
-        id=new_group.id,
-        name=new_group.name,
-        description=new_group.description,
-        group_type=new_group.group_type,
-        image_url=new_group.image_url,
-        currency=new_group.currency,
-        created_by=new_group.created_by,
-        created_at=new_group.created_at.strftime("%b %d, %Y"),
-        member_count=1,
+    return _group_out(
+        new_group,
         my_role="admin",
+        member_count=1,
         total_expense=0.0,
         my_balance=0.0,
-        created_invitations=created_invites
+        pending_count=0,
+        overdue_count=0,
+        created_invitations=created_invites,
     )
 
 
@@ -466,22 +572,15 @@ def get_my_groups(
         my_bal = next((b.net_balance for b in balances if b.user_id == current_user.id), 0.0)
         pending_exps = db.query(GroupExpense).filter(
             GroupExpense.group_id == grp.id,
-            GroupExpense.status == "pending_amount"
+            GroupExpense.status.in_(["pending_amount", "pending_approval"])
         ).all()
         overdue_cnt = sum(1 for pe in pending_exps if _pending_meta(pe)[0])
 
         results.append(
-            GroupOut(
-                id=grp.id,
-                name=grp.name,
-                description=grp.description,
-                group_type=grp.group_type,
-                image_url=grp.image_url,
-                currency=grp.currency,
-                created_by=grp.created_by,
-                created_at=grp.created_at.strftime("%b %d, %Y"),
-                member_count=len(balances),
+            _group_out(
+                grp,
                 my_role=m.role,
+                member_count=len(balances),
                 total_expense=tot_exp,
                 my_balance=my_bal,
                 pending_count=len(pending_exps),
@@ -515,7 +614,7 @@ def get_pending_expenses_summary(
 
     pending_exps = db.query(GroupExpense).filter(
         GroupExpense.group_id.in_(group_ids),
-        GroupExpense.status == "pending_amount"
+        GroupExpense.status.in_(["pending_amount", "pending_approval"])
     ).all()
 
     overdue_total = 0
@@ -564,21 +663,14 @@ def get_group_details(
     my_bal = next((b.net_balance for b in balances if b.user_id == current_user.id), 0.0)
     pending_exps = db.query(GroupExpense).filter(
         GroupExpense.group_id == grp.id,
-        GroupExpense.status == "pending_amount"
+        GroupExpense.status.in_(["pending_amount", "pending_approval"])
     ).all()
     overdue_cnt = sum(1 for pe in pending_exps if _pending_meta(pe)[0])
 
-    return GroupOut(
-        id=grp.id,
-        name=grp.name,
-        description=grp.description,
-        group_type=grp.group_type,
-        image_url=grp.image_url,
-        currency=grp.currency,
-        created_by=grp.created_by,
-        created_at=grp.created_at.strftime("%b %d, %Y"),
-        member_count=len(balances),
+    return _group_out(
+        grp,
         my_role=membership.role,
+        member_count=len(balances),
         total_expense=tot_exp,
         my_balance=my_bal,
         pending_count=len(pending_exps),
@@ -602,15 +694,24 @@ def update_group(
         raise HTTPException(status_code=404, detail="Group not found")
 
     if group_in.name is not None:
-        grp.name = group_in.name.strip()
+        clean_name = group_in.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Group name cannot be empty")
+        grp.name = clean_name
     if group_in.description is not None:
-        grp.description = group_in.description.strip()
+        grp.description = group_in.description.strip() or None
     if group_in.group_type is not None:
-        grp.group_type = group_in.group_type
+        grp.group_type = group_in.group_type.strip() or "Friends"
     if group_in.image_url is not None:
         grp.image_url = group_in.image_url
     if group_in.currency is not None:
         grp.currency = group_in.currency
+    if group_in.required_approvals is not None:
+        grp.required_approvals = max(0, min(50, int(group_in.required_approvals)))
+    if group_in.default_split_type is not None:
+        grp.default_split_type = _normalize_default_split_type(group_in.default_split_type)
+    if group_in.default_payment_method is not None:
+        grp.default_payment_method = _normalize_payment_method(group_in.default_payment_method, default="UPI")
 
     db.commit()
     db.refresh(grp)
@@ -619,21 +720,14 @@ def update_group(
     my_bal = next((b.net_balance for b in balances if b.user_id == current_user.id), 0.0)
     pending_exps = db.query(GroupExpense).filter(
         GroupExpense.group_id == grp.id,
-        GroupExpense.status == "pending_amount"
+        GroupExpense.status.in_(["pending_amount", "pending_approval"])
     ).all()
     overdue_cnt = sum(1 for pe in pending_exps if _pending_meta(pe)[0])
 
-    return GroupOut(
-        id=grp.id,
-        name=grp.name,
-        description=grp.description,
-        group_type=grp.group_type,
-        image_url=grp.image_url,
-        currency=grp.currency,
-        created_by=grp.created_by,
-        created_at=grp.created_at.strftime("%b %d, %Y"),
-        member_count=len(balances),
+    return _group_out(
+        grp,
         my_role=membership.role,
+        member_count=len(balances),
         total_expense=tot_exp,
         my_balance=my_bal,
         pending_count=len(pending_exps),
@@ -744,6 +838,16 @@ def remove_group_member(
                 next_member.role = "admin"
 
     target_membership.status = "left"
+    target_u = db.query(User).filter(User.id == target_user_id).first()
+    t_name = target_u.full_name if target_u else f"User #{target_user_id}"
+    log_user_activity(
+        db,
+        current_user.id,
+        "group_member_removed",
+        f"Removed {t_name} from group #{group_id}" if current_user.id != target_user_id else f"Left group #{group_id}",
+        entity_type="group",
+        entity_id=group_id,
+    )
     db.commit()
     return {"message": "Member removed from group"}
 
@@ -883,11 +987,15 @@ def get_group_expenses(
 ):
     get_user_group_membership(db, group_id, current_user.id)
 
+    grp = db.query(Group).filter(Group.id == group_id).first()
+    active_cnt = db.query(GroupMember).filter(GroupMember.group_id == group_id, GroupMember.status == "active").count()
+    req_cfg = int(grp.required_approvals if (grp and grp.required_approvals is not None) else 1)
+
     q = db.query(GroupExpense).filter(GroupExpense.group_id == group_id)
     if status_filter:
         q = q.filter(GroupExpense.status == status_filter)
     else:
-        q = q.filter(GroupExpense.status.in_(["pending_amount", "confirmed"]))
+        q = q.filter(GroupExpense.status.in_(["pending_amount", "pending_approval", "confirmed"]))
 
     expenses = q.order_by(GroupExpense.expense_date.desc(), GroupExpense.id.desc()).all()
     if not expenses:
@@ -895,6 +1003,7 @@ def get_group_expenses(
 
     expense_ids = [e.id for e in expenses]
     splits = db.query(GroupExpenseSplit).filter(GroupExpenseSplit.group_expense_id.in_(expense_ids)).all()
+    approvals_rows = db.query(GroupExpenseApproval).filter(GroupExpenseApproval.group_expense_id.in_(expense_ids)).all()
     sent_reminders = db.query(GroupExpenseReminder).filter(
         GroupExpenseReminder.group_expense_id.in_(expense_ids),
         GroupExpenseReminder.status == "sent"
@@ -902,6 +1011,10 @@ def get_group_expenses(
 
     user_map = {u.id: u for u in db.query(User).all()}
     cat_map = {c.id: c for c in db.query(ExpenseCategory).all()}
+
+    approvals_by_exp = {}
+    for ap in approvals_rows:
+        approvals_by_exp.setdefault(ap.group_expense_id, []).append(ap)
 
     max_stage_map = {}
     for rem in sent_reminders:
@@ -930,6 +1043,10 @@ def get_group_expenses(
             cat_map,
             splits_by_exp.get(e.id, []),
             max_stage_map.get(e.id, 0),
+            approvals_list=approvals_by_exp.get(e.id, []),
+            required_approvals_cfg=req_cfg,
+            active_member_count=active_cnt,
+            current_user_id=current_user.id,
         )
         for e in expenses
     ]
@@ -940,9 +1057,16 @@ def add_group_expense(
     group_id: int,
     expense_in: GroupExpenseCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     get_user_group_membership(db, group_id, current_user.id)
+
+    idem_key = (idempotency_key or expense_in.client_request_id or "").strip()
+    if idem_key:
+        cached = get_cached_idempotent_response(db, current_user.id, "group", idem_key)
+        if cached:
+            return GroupExpenseOut(**cached)
 
     is_pending = bool(expense_in.is_pending_amount) or (expense_in.amount is None)
     total_amount = Decimal(str(expense_in.amount)) if expense_in.amount is not None else None
@@ -977,6 +1101,14 @@ def add_group_expense(
 
     now_utc = datetime.datetime.utcnow()
     req_split_type = expense_in.split_type or "equal"
+    grp_obj = db.query(Group).filter(Group.id == group_id).first()
+    active_members_all = db.query(GroupMember).filter(
+        GroupMember.group_id == group_id,
+        GroupMember.status == "active"
+    ).all()
+    active_cnt = len(active_members_all)
+    req_cfg = int(grp_obj.required_approvals if (grp_obj and grp_obj.required_approvals is not None) else 1)
+    needed_approvals = _effective_required_approvals(grp_obj, active_cnt)
 
     try:
         if is_pending:
@@ -989,6 +1121,7 @@ def add_group_expense(
                 p for p in (expense_in.participant_ids or list(valid_ids)) if p in valid_ids
             ] or list(valid_ids)
 
+            clean_pm_pending = _normalize_payment_method(expense_in.payment_method, default="Cash")
             new_expense = GroupExpense(
                 group_id=group_id,
                 paid_by=payer_id,
@@ -999,15 +1132,15 @@ def add_group_expense(
                 status="pending_amount",
                 split_type=req_split_type,
                 expense_date=exp_date,
-                payment_method=expense_in.payment_method or "Cash",
+                payment_method=clean_pm_pending,
                 description=expense_in.description,
-                receipt_url=expense_in.receipt_url,
+                receipt_url=expense_in.receipt_url or None,
                 participant_ids_json=json.dumps({"participant_ids": intended_parts}),
                 reported_at=now_utc,
             )
             db.add(new_expense)
             db.flush()
-            link_attachment_record(db, expense_in.receipt_url, "group_expense", new_expense.id)
+            link_attachment_record(db, expense_in.receipt_url, "group_expense", new_expense.id, owner_user_id=current_user.id)
 
             # Schedule 24h, 48h, and 72h (reporter + admin) automatic reminders in MySQL
             schedule_pending_expense_reminders(db, new_expense, base_time=now_utc)
@@ -1020,26 +1153,28 @@ def add_group_expense(
             db.refresh(new_expense)
             split_objects = []
         else:
+            clean_pm_conf = _normalize_payment_method(expense_in.payment_method, default="UPI")
+            initial_status = "pending_approval" if needed_approvals > 0 else "confirmed"
             new_expense = GroupExpense(
                 group_id=group_id,
                 paid_by=payer_id,
                 reported_by=current_user.id,
-                confirmed_by=current_user.id,
-                confirmed_at=now_utc,
+                confirmed_by=None if initial_status == "pending_approval" else current_user.id,
+                confirmed_at=None if initial_status == "pending_approval" else now_utc,
                 reported_at=now_utc,
                 category_id=category_id,
                 title=expense_in.title.strip(),
                 amount=total_amount,
-                status="confirmed",
+                status=initial_status,
                 split_type=req_split_type,
                 expense_date=exp_date,
-                payment_method=expense_in.payment_method or "UPI",
+                payment_method=clean_pm_conf,
                 description=expense_in.description,
-                receipt_url=expense_in.receipt_url
+                receipt_url=expense_in.receipt_url or None
             )
             db.add(new_expense)
             db.flush()
-            link_attachment_record(db, expense_in.receipt_url, "group_expense", new_expense.id)
+            link_attachment_record(db, expense_in.receipt_url, "group_expense", new_expense.id, owner_user_id=current_user.id)
 
             split_objects = _build_splits_for_expense(
                 db=db,
@@ -1052,8 +1187,9 @@ def add_group_expense(
                 splits_in=expense_in.splits,
             )
             log_user_activity(
-                db, current_user.id, "group_expense_created",
-                f"Added group expense '{new_expense.title}' (₹{float(total_amount):,.2f})",
+                db, current_user.id,
+                "group_expense_submitted" if initial_status == "pending_approval" else "group_expense_created",
+                f"{'Submitted for approval' if initial_status == 'pending_approval' else 'Added'} group expense '{new_expense.title}' (₹{float(total_amount):,.2f})",
                 entity_type="group_expense", entity_id=new_expense.id,
             )
             db.commit()
@@ -1064,19 +1200,37 @@ def add_group_expense(
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Failed to record group expense: {str(e)}")
 
-    grp = db.query(Group).filter(Group.id == group_id).first()
+    grp = grp_obj or db.query(Group).filter(Group.id == group_id).first()
     payer_user = db.query(User).filter(User.id == payer_id).first()
+    submitter_name = current_user.full_name or (payer_user.full_name if payer_user else "Someone")
 
     if not is_pending:
-        for s in split_objects:
-            if s.user_id != current_user.id:
-                db.add(Notification(
-                    user_id=s.user_id,
-                    title=f"New Expense in {grp.name if grp else 'Group'}",
-                    message=f"{payer_user.full_name if payer_user else 'Someone'} added '{new_expense.title}' (₹{float(total_amount)}). Your share: ₹{float(s.owed_amount)}.",
-                    type="expense_added",
-                    action_url=f"/groups/{group_id}"
-                ))
+        if new_expense.status == "pending_approval":
+            for m in active_members_all:
+                if m.user_id != current_user.id:
+                    create_notification_if_enabled(
+                        db=db,
+                        user_id=m.user_id,
+                        title=f"Approval needed in {grp.name if grp else 'Group'}",
+                        message=f"{submitter_name} added '{new_expense.title}' (₹{float(total_amount):,.2f}). Needs {needed_approvals} approval(s) before balances update.",
+                        notif_type="approval_needed",
+                        action_url=f"/groups/{group_id}?expense_id={new_expense.id}",
+                        pref_field="group_updates",
+                        dedupe_key=f"grp_exp_approval_req:{new_expense.id}:{m.user_id}",
+                    )
+        else:
+            for s in split_objects:
+                if s.user_id != current_user.id:
+                    create_notification_if_enabled(
+                        db=db,
+                        user_id=s.user_id,
+                        title=f"New Expense in {grp.name if grp else 'Group'}",
+                        message=f"{payer_user.full_name if payer_user else 'Someone'} added '{new_expense.title}' (₹{float(total_amount)}). Your share: ₹{float(s.owed_amount)}.",
+                        notif_type="expense_added",
+                        action_url=f"/groups/{group_id}?expense_id={new_expense.id}",
+                        pref_field="group_updates",
+                        dedupe_key=f"grp_exp:{new_expense.id}:{s.user_id}",
+                    )
         db.commit()
 
     user_map = {u.id: u for u in db.query(User).all()}
@@ -1094,7 +1248,20 @@ def add_group_expense(
         for s in split_objects
     ]
 
-    return _build_group_expense_out(new_expense, user_map, cat_map, splits_out, 0)
+    out_obj = _build_group_expense_out(
+        new_expense,
+        user_map,
+        cat_map,
+        splits_out,
+        0,
+        approvals_list=[],
+        required_approvals_cfg=req_cfg,
+        active_member_count=active_cnt,
+        current_user_id=current_user.id,
+    )
+    if idem_key:
+        save_idempotent_response(db, current_user.id, "group", idem_key, new_expense.id, out_obj.model_dump(), group_id=group_id)
+    return out_obj
 
 
 @router.post("/{group_id}/expenses/{expense_id}/confirm", response_model=GroupExpenseOut)
@@ -1133,6 +1300,17 @@ def confirm_pending_group_expense(
         raise HTTPException(status_code=400, detail="Confirmed amount must be greater than 0")
 
     now_utc = datetime.datetime.utcnow()
+    grp_obj = db.query(Group).filter(Group.id == group_id).first()
+    active_members_all = db.query(GroupMember).filter(
+        GroupMember.group_id == group_id,
+        GroupMember.status == "active"
+    ).all()
+    active_cnt = len(active_members_all)
+    req_cfg = int(grp_obj.required_approvals if (grp_obj and grp_obj.required_approvals is not None) else 1)
+    needed_approvals = _effective_required_approvals(grp_obj, active_cnt)
+    confirmer_is_submitter = current_user.id == reporter_id
+    auto_credit_approval = 1 if (needed_approvals > 0 and not confirmer_is_submitter) else 0
+    next_status = "pending_approval" if (needed_approvals > auto_credit_approval) else "confirmed"
 
     try:
         # Atomic status transition prevents duplicate concurrent confirmations / duplicate balance updates
@@ -1144,13 +1322,27 @@ def confirm_pending_group_expense(
                 GroupExpense.status == "pending_amount",
             )
             .update(
-                {"status": "confirmed", "confirmed_by": current_user.id, "confirmed_at": now_utc},
+                {
+                    "status": next_status,
+                    "confirmed_by": current_user.id if next_status == "confirmed" else None,
+                    "confirmed_at": now_utc if next_status == "confirmed" else None,
+                },
                 synchronize_session=False,
             )
         )
         if claimed == 0:
             db.rollback()
             raise HTTPException(status_code=400, detail="Expense was already confirmed or cancelled.")
+
+        if auto_credit_approval == 1:
+            db.add(
+                GroupExpenseApproval(
+                    group_id=group_id,
+                    group_expense_id=expense.id,
+                    user_id=current_user.id,
+                    decision="approved",
+                )
+            )
 
         db.refresh(expense)
 
@@ -1185,11 +1377,18 @@ def confirm_pending_group_expense(
             except Exception:
                 pass
         if confirm_in.payment_method:
-            expense.payment_method = confirm_in.payment_method
+            expense.payment_method = _normalize_payment_method(confirm_in.payment_method, default=expense.payment_method or "UPI")
         if confirm_in.description is not None:
             expense.description = confirm_in.description
+        old_conf_receipt = expense.receipt_url
         if confirm_in.receipt_url is not None:
-            expense.receipt_url = confirm_in.receipt_url
+            new_conf_receipt = confirm_in.receipt_url.strip() or None
+            if new_conf_receipt and new_conf_receipt != old_conf_receipt:
+                link_attachment_record(db, new_conf_receipt, "group_expense", expense.id, owner_user_id=current_user.id)
+            expense.receipt_url = new_conf_receipt
+            if old_conf_receipt and old_conf_receipt != new_conf_receipt:
+                db.flush()
+                delete_attachment_if_unreferenced(db, old_conf_receipt)
 
         req_split_type = confirm_in.split_type or expense.split_type or "equal"
         expense.split_type = req_split_type
@@ -1214,8 +1413,6 @@ def confirm_pending_group_expense(
 
         # Immediately stop all scheduled pending reminders
         cancel_pending_expense_reminders(db, expense.id, now=now_utc)
-        if confirm_in.receipt_url:
-            link_attachment_record(db, confirm_in.receipt_url, "group_expense", expense.id)
         log_user_activity(
             db, current_user.id, "pending_expense_confirmed",
             f"Confirmed pending expense '{expense.title}' (₹{float(total_amount):,.2f})",
@@ -1230,22 +1427,40 @@ def confirm_pending_group_expense(
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Failed to confirm pending expense: {str(e)}")
 
-    # Notify members about the confirmed shared expense
-    grp = db.query(Group).filter(Group.id == group_id).first()
+    # Notify members about the confirmed / awaiting-approval shared expense
+    grp = grp_obj or db.query(Group).filter(Group.id == group_id).first()
     payer_user = db.query(User).filter(User.id == expense.paid_by).first()
-    for s in split_objects:
-        if s.user_id != current_user.id:
-            db.add(Notification(
-                user_id=s.user_id,
-                title=f"Confirmed Expense in {grp.name if grp else 'Group'}",
-                message=f"'{expense.title}' was confirmed for ₹{float(total_amount):.2f} (paid by {payer_user.full_name if payer_user else 'Member'}). Your share: ₹{float(s.owed_amount):.2f}.",
-                type="expense_added",
-                action_url=f"/groups/{group_id}"
-            ))
+    if expense.status == "pending_approval":
+        for m in active_members_all:
+            if m.user_id != reporter_id and m.user_id != current_user.id:
+                create_notification_if_enabled(
+                    db=db,
+                    user_id=m.user_id,
+                    title=f"Approval needed in {grp.name if grp else 'Group'}",
+                    message=f"'{expense.title}' amount updated to ₹{float(total_amount):,.2f}. Needs approval before balances update.",
+                    notif_type="approval_needed",
+                    action_url=f"/groups/{group_id}?expense_id={expense.id}",
+                    pref_field="group_updates",
+                    dedupe_key=f"grp_exp_approval_req:{expense.id}:{m.user_id}",
+                )
+    else:
+        for s in split_objects:
+            if s.user_id != current_user.id:
+                create_notification_if_enabled(
+                    db=db,
+                    user_id=s.user_id,
+                    title=f"Confirmed Expense in {grp.name if grp else 'Group'}",
+                    message=f"'{expense.title}' was confirmed for ₹{float(total_amount):.2f} (paid by {payer_user.full_name if payer_user else 'Member'}). Your share: ₹{float(s.owed_amount):.2f}.",
+                    notif_type="expense_added",
+                    action_url=f"/groups/{group_id}?expense_id={expense.id}",
+                    pref_field="group_updates",
+                    dedupe_key=f"grp_exp_confirm:{expense.id}:{s.user_id}",
+                )
     db.commit()
 
     user_map = {u.id: u for u in db.query(User).all()}
     cat_map = {c.id: c for c in db.query(ExpenseCategory).all()}
+    ap_rows = db.query(GroupExpenseApproval).filter(GroupExpenseApproval.group_expense_id == expense.id).all()
     splits_out = [
         GroupExpenseSplitOut(
             id=s.id,
@@ -1257,7 +1472,237 @@ def confirm_pending_group_expense(
         )
         for s in split_objects
     ]
-    return _build_group_expense_out(expense, user_map, cat_map, splits_out, 0)
+    return _build_group_expense_out(
+        expense,
+        user_map,
+        cat_map,
+        splits_out,
+        0,
+        approvals_list=ap_rows,
+        required_approvals_cfg=req_cfg,
+        active_member_count=active_cnt,
+        current_user_id=current_user.id,
+    )
+
+
+@router.post("/{group_id}/expenses/{expense_id}/approve", response_model=GroupExpenseOut)
+def approve_group_expense(
+    group_id: int,
+    expense_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Records a member's approval for a pending_approval expense; confirms & updates balances once threshold is met."""
+    get_user_group_membership(db, group_id, current_user.id)
+    grp = db.query(Group).filter(Group.id == group_id).first()
+    if not grp:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    expense = db.query(GroupExpense).filter(
+        GroupExpense.id == expense_id,
+        GroupExpense.group_id == group_id,
+    ).first()
+    if not expense:
+        raise HTTPException(status_code=404, detail="Expense not found")
+
+    if (expense.status or "") not in ("pending_approval", "confirmed"):
+        raise HTTPException(status_code=400, detail=f"Cannot approve an expense with status '{expense.status}'.")
+
+    submitter_id = expense.reported_by or expense.paid_by
+    if current_user.id == submitter_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot approve your own added expense. Another group member must approve it.",
+        )
+
+    active_members = db.query(GroupMember).filter(
+        GroupMember.group_id == group_id,
+        GroupMember.status == "active",
+    ).all()
+    active_cnt = len(active_members)
+    req_cfg = int(grp.required_approvals if grp.required_approvals is not None else 1)
+    needed = max(1, _effective_required_approvals(grp, active_cnt))
+    now_utc = datetime.datetime.utcnow()
+
+    existing = db.query(GroupExpenseApproval).filter(
+        GroupExpenseApproval.group_expense_id == expense.id,
+        GroupExpenseApproval.user_id == current_user.id,
+    ).first()
+    if existing:
+        existing.decision = "approved"
+        existing.updated_at = now_utc
+    else:
+        db.add(
+            GroupExpenseApproval(
+                group_id=group_id,
+                group_expense_id=expense.id,
+                user_id=current_user.id,
+                decision="approved",
+            )
+        )
+    db.flush()
+
+    approved_count = db.query(GroupExpenseApproval).filter(
+        GroupExpenseApproval.group_expense_id == expense.id,
+        GroupExpenseApproval.decision == "approved",
+        GroupExpenseApproval.user_id != submitter_id,
+    ).count()
+
+    newly_confirmed = False
+    if expense.status == "pending_approval" and approved_count >= needed:
+        updated = (
+            db.query(GroupExpense)
+            .filter(
+                GroupExpense.id == expense.id,
+                GroupExpense.status == "pending_approval",
+            )
+            .update(
+                {
+                    "status": "confirmed",
+                    "confirmed_by": current_user.id,
+                    "confirmed_at": now_utc,
+                },
+                synchronize_session=False,
+            )
+        )
+        newly_confirmed = updated > 0
+        db.refresh(expense)
+
+    log_user_activity(
+        db,
+        current_user.id,
+        "group_expense_approved",
+        f"Approved '{expense.title}' in '{grp.name}' ({approved_count}/{needed})",
+        entity_type="group_expense",
+        entity_id=expense.id,
+    )
+
+    if newly_confirmed:
+        for m in active_members:
+            if m.user_id != current_user.id:
+                create_notification_if_enabled(
+                    db=db,
+                    user_id=m.user_id,
+                    title=f"Expense Approved in {grp.name}",
+                    message=f"{current_user.full_name} approved '{expense.title}' (₹{float(expense.amount or 0):,.2f}). Group balances are now updated.",
+                    notif_type="expense_approved",
+                    action_url=f"/groups/{group_id}?expense_id={expense.id}",
+                    pref_field="group_updates",
+                    dedupe_key=f"grp_exp_approved_final:{expense.id}:{m.user_id}",
+                )
+    elif submitter_id != current_user.id:
+        create_notification_if_enabled(
+            db=db,
+            user_id=submitter_id,
+            title=f"Approval Progress in {grp.name}",
+            message=f"{current_user.full_name} approved '{expense.title}' ({approved_count}/{needed} needed).",
+            notif_type="expense_approved",
+            action_url=f"/groups/{group_id}?expense_id={expense.id}",
+            pref_field="group_updates",
+            dedupe_key=f"grp_exp_approved_step:{expense.id}:{current_user.id}:{approved_count}",
+        )
+
+    db.commit()
+    db.refresh(expense)
+
+    splits = db.query(GroupExpenseSplit).filter(GroupExpenseSplit.group_expense_id == expense.id).all()
+    ap_rows = db.query(GroupExpenseApproval).filter(GroupExpenseApproval.group_expense_id == expense.id).all()
+    user_map = {u.id: u for u in db.query(User).all()}
+    cat_map = {c.id: c for c in db.query(ExpenseCategory).all()}
+    splits_out = [
+        GroupExpenseSplitOut(
+            id=s.id,
+            user_id=s.user_id,
+            user_name=user_map[s.user_id].full_name if s.user_id in user_map else "Member",
+            owed_amount=float(s.owed_amount),
+            percentage=float(s.percentage) if s.percentage is not None else None,
+            is_settled=bool(s.is_settled),
+        )
+        for s in splits
+    ]
+    return _build_group_expense_out(
+        expense,
+        user_map,
+        cat_map,
+        splits_out,
+        0,
+        approvals_list=ap_rows,
+        required_approvals_cfg=req_cfg,
+        active_member_count=active_cnt,
+        current_user_id=current_user.id,
+    )
+
+
+@router.post("/{group_id}/expenses/{expense_id}/reject")
+def reject_group_expense(
+    group_id: int,
+    expense_id: int,
+    body: Optional[dict] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Rejects a pending_approval expense so it never affects confirmed balances."""
+    membership = get_user_group_membership(db, group_id, current_user.id)
+    grp = db.query(Group).filter(Group.id == group_id).first()
+    expense = db.query(GroupExpense).filter(
+        GroupExpense.id == expense_id,
+        GroupExpense.group_id == group_id,
+    ).first()
+    if not expense:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    if (expense.status or "") != "pending_approval":
+        raise HTTPException(status_code=400, detail=f"Cannot reject an expense with status '{expense.status}'.")
+
+    submitter_id = expense.reported_by or expense.paid_by
+    if current_user.id == submitter_id and membership.role != "admin":
+        raise HTTPException(status_code=403, detail="Only another group member can reject this expense.")
+
+    reason = ((body or {}).get("note") or (body or {}).get("reason") or "").strip()[:255] or None
+    now_utc = datetime.datetime.utcnow()
+
+    existing = db.query(GroupExpenseApproval).filter(
+        GroupExpenseApproval.group_expense_id == expense.id,
+        GroupExpenseApproval.user_id == current_user.id,
+    ).first()
+    if existing:
+        existing.decision = "rejected"
+        existing.note = reason
+        existing.updated_at = now_utc
+    else:
+        db.add(
+            GroupExpenseApproval(
+                group_id=group_id,
+                group_expense_id=expense.id,
+                user_id=current_user.id,
+                decision="rejected",
+                note=reason,
+            )
+        )
+
+    expense.status = "rejected"
+    expense.cancelled_by = current_user.id
+    expense.cancelled_at = now_utc
+    if submitter_id != current_user.id:
+        create_notification_if_enabled(
+            db=db,
+            user_id=submitter_id,
+            title=f"Expense Rejected in {grp.name if grp else 'Group'}",
+            message=f"{current_user.full_name} rejected '{expense.title}'" + (f": {reason}" if reason else "."),
+            notif_type="expense_rejected",
+            action_url=f"/groups/{group_id}",
+            pref_field="group_updates",
+            dedupe_key=f"grp_exp_rejected:{expense.id}:{current_user.id}",
+        )
+    log_user_activity(
+        db,
+        current_user.id,
+        "group_expense_rejected",
+        f"Rejected expense '{expense.title}'",
+        entity_type="group_expense",
+        entity_id=expense.id,
+    )
+    db.commit()
+    return {"message": f"Expense '{expense.title}' rejected", "status": "rejected"}
 
 
 @router.post("/{group_id}/expenses/{expense_id}/cancel")
@@ -1284,7 +1729,7 @@ def cancel_pending_group_expense(
             detail="Only the original reporter or a group admin can cancel this pending expense"
         )
 
-    if expense.status != "pending_amount":
+    if expense.status not in ("pending_amount", "pending_approval"):
         raise HTTPException(
             status_code=400,
             detail=f"Cannot cancel an expense with status '{expense.status}'."
@@ -1314,6 +1759,8 @@ class _GroupDuplicateCheck(_PydBaseModel):
     category_name: Optional[str] = None
     expense_date: Optional[str] = None
     exclude_id: Optional[int] = None
+    paid_by: Optional[int] = None
+    is_pending_amount: bool = False
 
 
 @router.post("/{group_id}/expenses/check-duplicate")
@@ -1338,6 +1785,8 @@ def check_group_expense_duplicate(
         title=body.title,
         category_name=body.category_name,
         exclude_id=body.exclude_id,
+        user_id=body.paid_by or current_user.id,
+        is_pending=bool(body.is_pending_amount),
     )
     return {"has_duplicate": len(matches) > 0, "matches": matches}
 
@@ -1381,6 +1830,92 @@ def get_pending_expense_reminders(
     ]
 
 
+@router.put("/{group_id}/expenses/{expense_id}", response_model=GroupExpenseOut)
+def update_group_expense_metadata(
+    group_id: int,
+    expense_id: int,
+    body: GroupExpenseMetadataUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    membership = get_user_group_membership(db, group_id, current_user.id)
+    expense = db.query(GroupExpense).filter(
+        GroupExpense.id == expense_id,
+        GroupExpense.group_id == group_id,
+    ).first()
+    if not expense:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    if expense.status == "cancelled":
+        raise HTTPException(status_code=400, detail="Cancelled expenses cannot be modified")
+
+    reporter_id = expense.reported_by or expense.paid_by
+    if expense.paid_by != current_user.id and reporter_id != current_user.id and membership.role != "admin":
+        raise HTTPException(status_code=403, detail="Only the payer, reporter, or an admin can edit this expense")
+
+    try:
+        if body.title is not None:
+            clean_title = body.title.strip()
+            if not clean_title:
+                raise HTTPException(status_code=400, detail="Expense title cannot be empty")
+            expense.title = clean_title[:150]
+        if body.category_name:
+            cat = db.query(ExpenseCategory).filter(ExpenseCategory.name.ilike(body.category_name)).first()
+            if cat:
+                expense.category_id = cat.id
+        if body.payment_method is not None:
+            expense.payment_method = _normalize_payment_method(body.payment_method, default=expense.payment_method or "UPI")
+        if body.expense_date:
+            try:
+                expense.expense_date = datetime.datetime.strptime(body.expense_date, "%Y-%m-%d").date()
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid expense_date format (expected YYYY-MM-DD)")
+        if body.description is not None:
+            expense.description = body.description.strip() or None
+
+        old_receipt = expense.receipt_url
+        if body.receipt_url is not None:
+            new_receipt = body.receipt_url.strip() or None
+            if new_receipt and new_receipt != old_receipt:
+                link_attachment_record(db, new_receipt, "group_expense", expense.id, owner_user_id=current_user.id)
+            expense.receipt_url = new_receipt
+            db.flush()
+            if old_receipt and old_receipt != new_receipt:
+                delete_attachment_if_unreferenced(db, old_receipt)
+
+        log_user_activity(
+            db,
+            current_user.id,
+            "group_expense_updated",
+            f"Updated group expense '{expense.title}'",
+            entity_type="group_expense",
+            entity_id=expense.id,
+        )
+        db.commit()
+        db.refresh(expense)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    splits = db.query(GroupExpenseSplit).filter(GroupExpenseSplit.group_expense_id == expense.id).all()
+    all_users = {u.id: u for u in db.query(User).all()}
+    cat_map = {c.id: c for c in db.query(ExpenseCategory).all()}
+    splits_out = [
+        GroupExpenseSplitOut(
+            id=s.id,
+            user_id=s.user_id,
+            user_name=all_users[s.user_id].full_name if s.user_id in all_users else "Member",
+            owed_amount=float(s.owed_amount),
+            percentage=float(s.percentage) if s.percentage is not None else None,
+            is_settled=bool(s.is_settled),
+        )
+        for s in splits
+    ]
+    return _build_group_expense_out(expense, all_users, cat_map, splits_out)
+
+
 @router.delete("/{group_id}/expenses/{expense_id}")
 def delete_group_expense(
     group_id: int,
@@ -1401,7 +1936,10 @@ def delete_group_expense(
     if expense.paid_by != current_user.id and membership.role != "admin":
         raise HTTPException(status_code=403, detail="Only the person who paid or an admin can delete this expense")
 
+    old_receipt = expense.receipt_url
     db.delete(expense)
+    db.flush()
+    delete_attachment_if_unreferenced(db, old_receipt)
     db.commit()
     return {"message": "Expense deleted successfully"}
 
@@ -1425,14 +1963,76 @@ def get_group_balances_view(
     )
 
 
+ALLOWED_SETTLEMENT_METHODS = {
+    "cash": "Cash",
+    "upi": "UPI",
+    "bank transfer": "Bank Transfer",
+    "other": "Other",
+}
+
+
+def _normalize_settlement_method(pm: Optional[str]) -> str:
+    if not pm or not pm.strip():
+        return "UPI"
+    canonical = ALLOWED_SETTLEMENT_METHODS.get(pm.strip().lower())
+    if not canonical:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported settlement payment method. Allowed: Cash, UPI, Bank Transfer, Other.",
+        )
+    return canonical
+
+
+def _build_settlement_out(
+    s: GroupSettlement,
+    user_map: dict,
+    viewer_id: int,
+    is_viewer_admin: bool,
+) -> GroupSettlementOut:
+    p = user_map.get(s.payer_id)
+    r = user_map.get(s.receiver_id)
+    conf_u = user_map.get(s.confirmed_by) if s.confirmed_by else None
+    st = (s.status or "recorded").lower()
+    return GroupSettlementOut(
+        id=s.id,
+        group_id=s.group_id,
+        payer_id=s.payer_id,
+        payer_name=p.full_name if p else "Member",
+        receiver_id=s.receiver_id,
+        receiver_name=r.full_name if r else "Member",
+        amount=float(s.amount),
+        payment_method=s.payment_method or "UPI",
+        payment_date=s.payment_date.strftime("%b %d, %Y") if s.payment_date else (s.settled_at.strftime("%b %d, %Y") if s.settled_at else None),
+        receipt_url=s.receipt_url,
+        status=st,
+        settlement_type=(s.settlement_type or "full"),
+        remaining_balance_after=float(s.remaining_balance_after) if s.remaining_balance_after is not None else None,
+        notes=s.notes,
+        created_by=s.created_by,
+        confirmed_by_name=conf_u.full_name if conf_u else None,
+        confirmed_at=s.confirmed_at.strftime("%b %d, %Y - %I:%M %p") if s.confirmed_at else None,
+        cancelled_at=s.cancelled_at.strftime("%b %d, %Y - %I:%M %p") if s.cancelled_at else None,
+        can_confirm=(st == "recorded" and viewer_id == s.receiver_id),
+        can_cancel=(st == "recorded" and (viewer_id in (s.payer_id, s.created_by, s.receiver_id) or is_viewer_admin)),
+        settled_at=s.settled_at.strftime("%b %d, %Y - %I:%M %p") if s.settled_at else "",
+    )
+
+
 @router.post("/{group_id}/settle", response_model=GroupSettlementOut)
 def record_settlement(
     group_id: int,
     settlement_in: GroupSettlementCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
-    get_user_group_membership(db, group_id, current_user.id)
+    membership = get_user_group_membership(db, group_id, current_user.id)
+
+    idem_key = (idempotency_key or settlement_in.client_request_id or "").strip()
+    if idem_key:
+        cached = get_cached_idempotent_response(db, current_user.id, "settlement", idem_key)
+        if cached:
+            return GroupSettlementOut(**cached)
 
     amt = Decimal(str(settlement_in.amount))
     if amt <= 0:
@@ -1440,6 +2040,12 @@ def record_settlement(
 
     if settlement_in.payer_id == settlement_in.receiver_id:
         raise HTTPException(status_code=400, detail="Payer and receiver cannot be the same member")
+
+    if current_user.id not in (settlement_in.payer_id, settlement_in.receiver_id) and membership.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only the payer, receiver, or group admin can record this settlement",
+        )
 
     # Verify both are active group members
     for uid in [settlement_in.payer_id, settlement_in.receiver_id]:
@@ -1451,12 +2057,49 @@ def record_settlement(
         if not m:
             raise HTTPException(status_code=400, detail=f"User ID {uid} is not an active group member")
 
+    clean_pm = _normalize_settlement_method(settlement_in.payment_method)
+
+    # Compute live outstanding balance between payer and receiver
+    _, member_balances, suggested = calculate_net_balances(db, group_id)
+    bal_map = {mb.user_id: Decimal(str(mb.net_balance)) for mb in member_balances}
+    payer_net = bal_map.get(settlement_in.payer_id, Decimal("0.00"))
+    recv_net = bal_map.get(settlement_in.receiver_id, Decimal("0.00"))
+    direct_debt = next(
+        (Decimal(str(d.amount)) for d in suggested if d.from_user_id == settlement_in.payer_id and d.to_user_id == settlement_in.receiver_id),
+        Decimal("0.00"),
+    )
+    max_owed = direct_debt if direct_debt > Decimal("0.00") else min(max(Decimal("0.00"), -payer_net), max(Decimal("0.00"), recv_net))
+
+    if not settlement_in.allow_overpayment:
+        if max_owed <= Decimal("0.01"):
+            raise HTTPException(
+                status_code=400,
+                detail="No outstanding balance owed from the selected payer to the selected receiver.",
+            )
+        if amt > max_owed + Decimal("0.01"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Settlement amount (₹{float(amt):,.2f}) exceeds the outstanding balance of ₹{float(max_owed):,.2f}.",
+            )
+
+    req_type = (settlement_in.settlement_type or "").strip().lower()
+    if max_owed > Decimal("0.01"):
+        if amt >= max_owed - Decimal("0.01"):
+            final_type = "full"
+            remaining_after = Decimal("0.00")
+        else:
+            final_type = "partial"
+            remaining_after = (max_owed - amt).quantize(Decimal("0.01"))
+    else:
+        final_type = "partial" if req_type == "partial" else "full"
+        remaining_after = Decimal("0.00")
+
     pay_date = datetime.date.today()
     if settlement_in.payment_date:
         try:
             pay_date = datetime.datetime.strptime(settlement_in.payment_date, "%Y-%m-%d").date()
         except ValueError:
-            pass
+            raise HTTPException(status_code=400, detail="Invalid payment date format. Expected YYYY-MM-DD.")
 
     cutoff = datetime.datetime.utcnow() - datetime.timedelta(seconds=60)
     dup = db.query(GroupSettlement).filter(
@@ -1464,6 +2107,7 @@ def record_settlement(
         GroupSettlement.payer_id == settlement_in.payer_id,
         GroupSettlement.receiver_id == settlement_in.receiver_id,
         GroupSettlement.amount == amt,
+        GroupSettlement.status != "cancelled",
         GroupSettlement.settled_at >= cutoff,
     ).first()
     if dup:
@@ -1472,58 +2116,175 @@ def record_settlement(
             detail="An identical settlement was just recorded. Duplicate settlement prevented."
         )
 
-    settlement = GroupSettlement(
-        group_id=group_id,
-        payer_id=settlement_in.payer_id,
-        receiver_id=settlement_in.receiver_id,
-        amount=amt,
-        payment_method=settlement_in.payment_method or "UPI",
-        payment_date=pay_date,
-        receipt_url=settlement_in.receipt_url,
-        status="recorded",
-        notes=settlement_in.notes
-    )
-    db.add(settlement)
-    db.flush()
-    link_attachment_record(db, settlement_in.receipt_url, "settlement", settlement.id)
-    log_user_activity(
-        db, current_user.id, "settlement_recorded",
-        f"Recorded ₹{float(amt):,.2f} settlement in group #{group_id}",
-        entity_type="settlement", entity_id=settlement.id,
-    )
-    db.commit()
-    db.refresh(settlement)
+    now_utc = datetime.datetime.utcnow()
+    receiver_confirmed_now = current_user.id == settlement_in.receiver_id
+    initial_settlement_status = "confirmed" if receiver_confirmed_now else "recorded"
+
+    try:
+        settlement = GroupSettlement(
+            group_id=group_id,
+            payer_id=settlement_in.payer_id,
+            receiver_id=settlement_in.receiver_id,
+            amount=amt,
+            payment_method=clean_pm,
+            payment_date=pay_date,
+            receipt_url=settlement_in.receipt_url or None,
+            status=initial_settlement_status,
+            settlement_type=final_type,
+            remaining_balance_after=remaining_after,
+            notes=settlement_in.notes.strip() if settlement_in.notes else None,
+            created_by=current_user.id,
+            confirmed_by=current_user.id if receiver_confirmed_now else None,
+            confirmed_at=now_utc if receiver_confirmed_now else None,
+        )
+        db.add(settlement)
+        db.flush()
+        link_attachment_record(db, settlement_in.receipt_url, "settlement", settlement.id, owner_user_id=current_user.id)
+        log_user_activity(
+            db, current_user.id,
+            "settlement_confirmed" if receiver_confirmed_now else "settlement_recorded",
+            f"{'Recorded & confirmed' if receiver_confirmed_now else 'Submitted pay back awaiting approval of'} ₹{float(amt):,.2f} in group #{group_id}",
+            entity_type="settlement", entity_id=settlement.id,
+        )
+        db.commit()
+        db.refresh(settlement)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to record settlement: {str(e)}")
 
     payer = db.query(User).filter(User.id == settlement_in.payer_id).first()
     receiver = db.query(User).filter(User.id == settlement_in.receiver_id).first()
     grp = db.query(Group).filter(Group.id == group_id).first()
 
+    target_notify_id = settlement_in.receiver_id if current_user.id != settlement_in.receiver_id else settlement_in.payer_id
+    kind_label = "partial payment" if final_type == "partial" else "full payment"
+    rem_suffix = f" Remaining balance after approval: ₹{float(remaining_after):,.2f}." if final_type == "partial" else ""
+    if receiver_confirmed_now:
+        notif_title = f"Payment Settled in {grp.name if grp else 'Group'}"
+        notif_msg = f"{receiver.full_name if receiver else 'Member'} marked your ₹{float(amt):,.2f} payment as received via {settlement.payment_method}."
+    else:
+        notif_title = f"Pay Back Approval Needed in {grp.name if grp else 'Group'}"
+        notif_msg = f"{payer.full_name if payer else 'Member'} recorded a ₹{float(amt):,.2f} {kind_label} to you via {settlement.payment_method}. Approve receipt to reflect settled.{rem_suffix}"
+
     create_notification_if_enabled(
         db=db,
-        user_id=settlement_in.receiver_id,
-        title=f"Payment Received in {grp.name if grp else 'Group'}",
-        message=f"{payer.full_name if payer else 'Member'} recorded a settlement payment of ₹{float(amt):,.2f} to you via {settlement.payment_method}.",
+        user_id=target_notify_id,
+        title=notif_title,
+        message=notif_msg,
+        notif_type="settlement",
+        action_url=f"/groups/{group_id}?tab=balances",
+        pref_field="settlement_updates",
+    )
+    db.commit()
+
+    user_map = {u.id: u for u in db.query(User).filter(User.id.in_([settlement.payer_id, settlement.receiver_id, current_user.id])).all()}
+    out_obj = _build_settlement_out(settlement, user_map, current_user.id, membership.role == "admin")
+    if idem_key:
+        save_idempotent_response(db, current_user.id, "settlement", idem_key, settlement.id, out_obj.model_dump(), group_id=group_id)
+    return out_obj
+
+
+@router.post("/{group_id}/settlements/{settlement_id}/confirm", response_model=GroupSettlementOut)
+def confirm_settlement(
+    group_id: int,
+    settlement_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    membership = get_user_group_membership(db, group_id, current_user.id)
+    settlement = db.query(GroupSettlement).filter(
+        GroupSettlement.id == settlement_id,
+        GroupSettlement.group_id == group_id,
+    ).first()
+    if not settlement:
+        raise HTTPException(status_code=404, detail="Settlement not found")
+
+    if current_user.id != settlement.receiver_id:
+        raise HTTPException(status_code=403, detail="Only the receiver can approve this pay back to reflect settled")
+
+    cur_status = (settlement.status or "recorded").lower()
+    if cur_status == "cancelled":
+        raise HTTPException(status_code=400, detail="Cancelled settlements cannot be confirmed")
+    if cur_status == "confirmed":
+        raise HTTPException(status_code=400, detail="Settlement is already confirmed")
+
+    try:
+        settlement.status = "confirmed"
+        settlement.confirmed_by = current_user.id
+        settlement.confirmed_at = datetime.datetime.utcnow()
+        log_user_activity(
+            db, current_user.id, "settlement_confirmed",
+            f"Confirmed receipt of ₹{float(settlement.amount):,.2f} settlement in group #{group_id}",
+            entity_type="settlement", entity_id=settlement.id,
+        )
+        db.commit()
+        db.refresh(settlement)
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to confirm settlement: {str(e)}")
+
+    grp = db.query(Group).filter(Group.id == group_id).first()
+    create_notification_if_enabled(
+        db=db,
+        user_id=settlement.payer_id,
+        title=f"Settlement Confirmed in {grp.name if grp else 'Group'}",
+        message=f"{current_user.full_name} confirmed receipt of your ₹{float(settlement.amount):,.2f} payment.",
         notif_type="settlement",
         action_url=f"/groups/{group_id}",
         pref_field="settlement_updates",
     )
     db.commit()
 
-    return GroupSettlementOut(
-        id=settlement.id,
-        group_id=settlement.group_id,
-        payer_id=settlement.payer_id,
-        payer_name=payer.full_name if payer else "Member",
-        receiver_id=settlement.receiver_id,
-        receiver_name=receiver.full_name if receiver else "Member",
-        amount=float(settlement.amount),
-        payment_method=settlement.payment_method,
-        payment_date=settlement.payment_date.strftime("%b %d, %Y") if settlement.payment_date else settlement.settled_at.strftime("%b %d, %Y"),
-        receipt_url=settlement.receipt_url,
-        status=settlement.status or "recorded",
-        notes=settlement.notes,
-        settled_at=settlement.settled_at.strftime("%b %d, %Y - %I:%M %p")
-    )
+    uid_set = {u for u in [settlement.payer_id, settlement.receiver_id, settlement.confirmed_by] if u}
+    user_map = {u.id: u for u in db.query(User).filter(User.id.in_(uid_set)).all()}
+    return _build_settlement_out(settlement, user_map, current_user.id, membership.role == "admin")
+
+
+@router.post("/{group_id}/settlements/{settlement_id}/cancel", response_model=GroupSettlementOut)
+def cancel_settlement(
+    group_id: int,
+    settlement_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    membership = get_user_group_membership(db, group_id, current_user.id)
+    settlement = db.query(GroupSettlement).filter(
+        GroupSettlement.id == settlement_id,
+        GroupSettlement.group_id == group_id,
+    ).first()
+    if not settlement:
+        raise HTTPException(status_code=404, detail="Settlement not found")
+
+    if current_user.id not in (settlement.payer_id, settlement.created_by, settlement.receiver_id) and membership.role != "admin":
+        raise HTTPException(status_code=403, detail="Only the payer, receiver, or group admin can cancel this settlement")
+
+    cur_status = (settlement.status or "recorded").lower()
+    if cur_status == "cancelled":
+        raise HTTPException(status_code=400, detail="Settlement is already cancelled")
+    if cur_status == "confirmed" and membership.role != "admin":
+        raise HTTPException(status_code=400, detail="Confirmed settlements can only be cancelled by a group admin")
+
+    try:
+        settlement.status = "cancelled"
+        settlement.cancelled_by = current_user.id
+        settlement.cancelled_at = datetime.datetime.utcnow()
+        log_user_activity(
+            db, current_user.id, "settlement_cancelled",
+            f"Cancelled ₹{float(settlement.amount):,.2f} settlement in group #{group_id}",
+            entity_type="settlement", entity_id=settlement.id,
+        )
+        db.commit()
+        db.refresh(settlement)
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to cancel settlement: {str(e)}")
+
+    uid_set = {u for u in [settlement.payer_id, settlement.receiver_id, settlement.confirmed_by] if u}
+    user_map = {u.id: u for u in db.query(User).filter(User.id.in_(uid_set)).all()}
+    return _build_settlement_out(settlement, user_map, current_user.id, membership.role == "admin")
 
 
 @router.get("/{group_id}/settlements", response_model=List[GroupSettlementOut])
@@ -1532,37 +2293,17 @@ def get_group_settlements(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    get_user_group_membership(db, group_id, current_user.id)
+    membership = get_user_group_membership(db, group_id, current_user.id)
 
     settlements = db.query(GroupSettlement).filter(
         GroupSettlement.group_id == group_id
-    ).order_by(GroupSettlement.settled_at.desc()).all()
+    ).order_by(GroupSettlement.settled_at.desc(), GroupSettlement.id.desc()).all()
 
     if not settlements:
         return []
 
     users = db.query(User).all()
     user_map = {u.id: u for u in users}
+    is_admin = (membership.role == "admin")
 
-    results = []
-    for s in settlements:
-        p = user_map.get(s.payer_id)
-        r = user_map.get(s.receiver_id)
-        results.append(
-            GroupSettlementOut(
-                id=s.id,
-                group_id=s.group_id,
-                payer_id=s.payer_id,
-                payer_name=p.full_name if p else "Member",
-                receiver_id=s.receiver_id,
-                receiver_name=r.full_name if r else "Member",
-                amount=float(s.amount),
-                payment_method=s.payment_method,
-                payment_date=s.payment_date.strftime("%b %d, %Y") if s.payment_date else (s.settled_at.strftime("%b %d, %Y") if s.settled_at else None),
-                receipt_url=s.receipt_url,
-                status=s.status or "recorded",
-                notes=s.notes,
-                settled_at=s.settled_at.strftime("%b %d, %Y - %I:%M %p")
-            )
-        )
-    return results
+    return [_build_settlement_out(s, user_map, current_user.id, is_admin) for s in settlements]

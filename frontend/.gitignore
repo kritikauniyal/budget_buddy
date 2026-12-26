@@ -12,6 +12,22 @@ dist
 dist-ssr
 *.local
 
+# Capacitor generated build caches (keep native android/ and ios/ project sources)
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/keystore.properties
+android/*.jks
+android/*.keystore
+android/app/*.jks
+android/app/*.keystore
+android/app/google-services.json
+ios/App/Pods/
+ios/App/DerivedData/
+ios/App/CapApp-SPM/symlinks/
+ios/App/App/GoogleService-Info.plist
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

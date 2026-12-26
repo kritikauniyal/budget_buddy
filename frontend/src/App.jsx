@@ -1,59 +1,345 @@
-import React, { useEffect, useState, lazy, Suspense } from "react";
+import React, { useEffect, useState, useMemo, lazy, Suspense } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import Layout from "./components/layout/Layout";
+import { createFastApiClient } from "./api/fastapi";
+import { FinmateProvider, useStore } from "./lib/store";
+import { Shell } from "./screens/Shell";
+import { Auth } from "./screens/Auth";
+import { Home } from "./screens/Home";
+import { Money, TransactionSheet } from "./screens/Money";
+import { AddSheet } from "./forms/AddSheet";
+import { Card, ErrorState, ToastProvider } from "./ui";
 import FinMateLogo from "./components/common/FinMateLogo";
 import PageSkeleton from "./components/common/LoadingSkeleton";
 import api from "./services/api";
 import { confirmAction } from "./utils/swal";
-import "./App.css";
 
-const Dashboard = lazy(() => import("./pages/Dashboard/Dashboard"));
-const IncomePage = lazy(() => import("./pages/Income/IncomePage"));
-const ExpensesPage = lazy(() => import("./pages/Expenses/ExpensesPage"));
-const TransactionsPage = lazy(() => import("./pages/Transactions/TransactionsPage"));
-const CategoriesPage = lazy(() => import("./pages/Categories/CategoriesPage"));
-const BudgetsPage = lazy(() => import("./pages/Budgets/BudgetsPage"));
-const SavingsPage = lazy(() => import("./pages/Savings/SavingsPage"));
-const RecurringPage = lazy(() => import("./pages/Recurring/RecurringPage"));
-const GroupInboxPage = lazy(() => import("./pages/GroupInbox/GroupInboxPage"));
-const GroupsPage = lazy(() => import("./pages/Groups/GroupsPage"));
-const ReportsPage = lazy(() => import("./pages/Reports/ReportsPage"));
-const NotificationsPage = lazy(() => import("./pages/Notifications/NotificationsPage"));
-const ProfilePage = lazy(() => import("./pages/Profile/ProfilePage"));
+const Reports = lazy(() => import("./screens/Reports").then((m) => ({ default: m.Reports })));
+const Calendar = lazy(() => import("./screens/Reports").then((m) => ({ default: m.Calendar })));
+const MasterReport = lazy(() => import("./screens/MasterReport").then((m) => ({ default: m.MasterReport })));
+const AdminDashboard = lazy(() => import("./screens/AdminDashboard").then((m) => ({ default: m.AdminDashboard })));
+const Groups = lazy(() => import("./screens/Groups").then((m) => ({ default: m.Groups })));
+const GroupScreen = lazy(() => import("./screens/Groups").then((m) => ({ default: m.GroupScreen })));
+const GroupInboxScreen = lazy(() => import("./screens/Groups").then((m) => ({ default: m.GroupInboxScreen })));
+const Plan = lazy(() => import("./screens/Plan").then((m) => ({ default: m.Plan })));
+const Account = lazy(() => import("./screens/Account").then((m) => ({ default: m.Account })));
+const AlertSettings = lazy(() => import("./screens/Account").then((m) => ({ default: m.AlertSettings })));
+const Alerts = lazy(() => import("./screens/Account").then((m) => ({ default: m.Alerts })));
+const Categories = lazy(() => import("./screens/Account").then((m) => ({ default: m.Categories })));
+const Help = lazy(() => import("./screens/Account").then((m) => ({ default: m.Help })));
+const ProfileScreen = lazy(() => import("./screens/Account").then((m) => ({ default: m.ProfileScreen })));
+const Security = lazy(() => import("./screens/Account").then((m) => ({ default: m.Security })));
+const Gallery = lazy(() => import("./screens/Gallery").then((m) => ({ default: m.Gallery })));
 const MorePage = lazy(() => import("./pages/More/MorePage"));
-const AuthPage = lazy(() => import("./pages/Auth/AuthPage"));
-const OnboardingModal = lazy(() => import("./components/onboarding/OnboardingModal"));
 const InvitePreviewSheet = lazy(() => import("./components/invitations/InvitePreviewSheet"));
 
+const PAGE_TO_HASH = {
+  Dashboard: "home",
+  Transactions: "money",
+  Reports: "reports",
+  MasterReport: "master-report",
+  Calendar: "calendar",
+  Groups: "groups",
+  "Group Inbox": "inbox",
+  Budgets: "plan/budget",
+  Savings: "plan/goals",
+  Recurring: "plan/bills",
+  Account: "account",
+  Profile: "profile",
+  Notifications: "alerts",
+  AlertSettings: "alerts/settings",
+  Categories: "categories",
+  Security: "security",
+  Help: "help",
+  Design: "design",
+  Admin: "admin",
+  More: "more",
+};
+
+const HASH_TO_PAGE = {
+  home: "Dashboard",
+  groups: "Groups",
+  reports: "Reports",
+  "master-report": "MasterReport",
+  calendar: "Calendar",
+  money: "Transactions",
+  expenses: "Transactions",
+  income: "Transactions",
+  budgets: "Budgets",
+  savings: "Savings",
+  recurring: "Recurring",
+  categories: "Categories",
+  inbox: "Group Inbox",
+  alerts: "Notifications",
+  account: "Account",
+  profile: "Profile",
+  security: "Security",
+  help: "Help",
+  design: "Design",
+  admin: "Admin",
+  more: "More",
+};
+
+function Phase4Workspace({
+  activePage,
+  setActivePage,
+  user,
+  onLogout,
+  onRefreshLegacy,
+  isRefreshing,
+  selectedGroupId,
+  setSelectedGroupId,
+  groupInitialTab,
+  pendingFocusExpenseId,
+  setPendingFocusExpenseId,
+  pendingSummary,
+  guestRecoveryCode,
+  onDismissRecoveryCode,
+  onNotificationAction,
+}) {
+  const store = useStore();
+  const [addReq, setAddReq] = useState(null);
+  const [openTx, setOpenTx] = useState(null);
+  const isGuest = Boolean(user?.is_guest);
+
+  const handleRefreshAll = async () => {
+    await Promise.all([onRefreshLegacy(), store.reload()]);
+  };
+
+  const handleNavigate = (page) => {
+    if (page === "Groups") {
+      setSelectedGroupId(null);
+    }
+    setActivePage(page);
+    const targetHash = PAGE_TO_HASH[page];
+    if (targetHash && window.location.hash !== `#/${targetHash}`) {
+      window.location.hash = `/${targetHash}`;
+    }
+  };
+
+  const handleQuickAddClick = () => {
+    if (activePage === "Groups" && selectedGroupId) {
+      setAddReq({ mode: "group", groupId: String(selectedGroupId) });
+    } else if (isGuest) {
+      const firstGid = store.data?.groups?.[0]?.id;
+      if (firstGid) {
+        setAddReq({ mode: "group", groupId: String(firstGid) });
+      } else {
+        setActivePage("Groups");
+      }
+    } else {
+      setAddReq({ mode: "expense" });
+    }
+  };
+
+  const mapGroupTab = (t) => (t === "balances" || t === "settlements" ? "balances" : t === "members" || t === "people" ? "people" : "bills");
+
+  const renderScreen = () => {
+    if (!store.data) {
+      return store.status === "error" ? (
+        <Card>
+          <ErrorState onRetry={() => void store.reload()} />
+        </Card>
+      ) : (
+        <PageSkeleton />
+      );
+    }
+
+    if (isGuest) {
+      switch (activePage) {
+        case "Notifications":
+          return <Alerts onOpenAction={onNotificationAction} isGuest />;
+        case "Group Inbox":
+          return <GroupInboxScreen onAdd={setAddReq} />;
+        case "Account":
+          return <Account onSignOut={onLogout} isGuest />;
+        case "Profile":
+          return <ProfileScreen isGuest />;
+        case "Security":
+          return <Security isGuest />;
+        case "Help":
+          return <Help isGuest />;
+        case "More":
+          return <MorePage onNavigate={handleNavigate} onLogout={onLogout} />;
+        case "Groups":
+        default:
+          return selectedGroupId ? (
+            <GroupScreen
+              id={String(selectedGroupId)}
+              initialTab={mapGroupTab(groupInitialTab)}
+              focusExpenseId={pendingFocusExpenseId ? String(pendingFocusExpenseId) : null}
+              onFocusHandled={() => setPendingFocusExpenseId(null)}
+              onAdd={setAddReq}
+              isGuest
+            />
+          ) : (
+            <Groups isGuest />
+          );
+      }
+    }
+
+    switch (activePage) {
+      case "Dashboard":
+        return (
+          <Home
+            onAdd={setAddReq}
+            onOpen={setOpenTx}
+            onBudget={() => setActivePage("Budgets")}
+            onNavigate={handleNavigate}
+          />
+        );
+      case "Transactions":
+        return <Money onOpen={setOpenTx} onAdd={setAddReq} />;
+      case "Reports":
+        return <Reports />;
+      case "MasterReport":
+        return <MasterReport />;
+      case "Calendar":
+        return <Calendar />;
+      case "Groups":
+        return selectedGroupId ? (
+          <GroupScreen
+            id={String(selectedGroupId)}
+            initialTab={mapGroupTab(groupInitialTab)}
+            focusExpenseId={pendingFocusExpenseId ? String(pendingFocusExpenseId) : null}
+            onFocusHandled={() => setPendingFocusExpenseId(null)}
+            onAdd={setAddReq}
+          />
+        ) : (
+          <Groups />
+        );
+      case "Group Inbox":
+        return <GroupInboxScreen onAdd={setAddReq} />;
+      case "Budgets":
+        return <Plan tab="budget" />;
+      case "Savings":
+        return <Plan tab="goals" />;
+      case "Recurring":
+        return <Plan tab="bills" />;
+      case "Categories":
+        return <Categories />;
+      case "Notifications":
+        return <Alerts onOpenAction={onNotificationAction} />;
+      case "AlertSettings":
+        return <AlertSettings />;
+      case "Account":
+        return <Account onSignOut={onLogout} isAdmin={Boolean(user?.is_admin)} />;
+      case "Admin":
+        return <AdminDashboard />;
+      case "Profile":
+        return <ProfileScreen />;
+      case "Security":
+        return <Security />;
+      case "Help":
+        return <Help />;
+      case "Design":
+        return <Gallery />;
+      case "More":
+        return <MorePage onNavigate={handleNavigate} onLogout={onLogout} />;
+      default:
+        return (
+          <Home
+            onAdd={setAddReq}
+            onOpen={setOpenTx}
+            onBudget={() => setActivePage("Budgets")}
+            onNavigate={handleNavigate}
+          />
+        );
+    }
+  };
+
+  return (
+    <>
+      <Shell
+        activePage={activePage}
+        onNavigate={handleNavigate}
+        user={user}
+        onLogout={onLogout}
+        onRefresh={handleRefreshAll}
+        isRefreshing={isRefreshing}
+        onQuickAdd={handleQuickAddClick}
+        inGroupDetail={activePage === "Groups" && Boolean(selectedGroupId)}
+        pendingCount={pendingSummary?.total_pending || 0}
+      >
+        {user?.is_guest && guestRecoveryCode && (
+          <div
+            style={{
+              background: "#eef2ff",
+              border: "1px solid #c7d2fe",
+              borderRadius: "14px",
+              padding: "12px 16px",
+              marginBottom: "14px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ fontSize: "0.84rem", color: "#312e81" }}>
+              <strong>Guest Session Active:</strong> Save your recovery code{" "}
+              <code
+                style={{
+                  background: "#ffffff",
+                  padding: "2px 8px",
+                  borderRadius: "6px",
+                  fontWeight: 800,
+                  color: "#4f46e5",
+                }}
+              >
+                {guestRecoveryCode}
+              </code>{" "}
+              to restore access if your browser session expires later.
+            </div>
+            <button
+              type="button"
+              onClick={onDismissRecoveryCode}
+              style={{
+                background: "#4f46e5",
+                color: "#ffffff",
+                border: "none",
+                borderRadius: "8px",
+                padding: "6px 12px",
+                fontSize: "0.78rem",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Got it
+            </button>
+          </div>
+        )}
+        <Suspense fallback={<PageSkeleton />}>{renderScreen()}</Suspense>
+      </Shell>
+
+      {store.data && (
+        <>
+          <AddSheet request={addReq} onClose={() => setAddReq(null)} isGuest={isGuest} />
+          {!isGuest && (
+            <TransactionSheet
+              t={openTx}
+              onClose={() => setOpenTx(null)}
+              onEdit={(t) => {
+                setOpenTx(null);
+                setAddReq({ mode: t.kind, edit: t });
+              }}
+            />
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 function MainApp() {
-  const { user, logout, isAuthenticated, loading: authLoading, sessionExpired } = useAuth();
+  const { user, logout, isAuthenticated, loading: authLoading, sessionExpired, setAuthSession, setGuestSession } = useAuth();
   const [activePage, setActivePage] = useState("Dashboard");
-  const [backend, setBackend] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // First-time onboarding popup
-  const [showOnboarding, setShowOnboarding] = useState(false);
-
-  // Dashboard Filters & State
-  const [period, setPeriod] = useState("this_month");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
   const [selectedGroupId, setSelectedGroupId] = useState(null);
   const [groupInitialTab, setGroupInitialTab] = useState("expenses");
-  const [groupExpenseTrigger, setGroupExpenseTrigger] = useState(0);
-
-  const [dashboardSummary, setDashboardSummary] = useState({});
-  const [stats, setStats] = useState([]);
-  const [spendingData, setSpendingData] = useState([]);
-  const [categoryData, setCategoryData] = useState([]);
-  const [transactions, setTransactions] = useState([]);
-  const [recurringBills, setRecurringBills] = useState([]);
-  const [userGroups, setUserGroups] = useState([]);
-  const [savingsGoals, setSavingsGoals] = useState(null);
   const [pendingSummary, setPendingSummary] = useState({ total_pending: 0, overdue_count: 0, awaiting_confirmation_count: 0 });
   const [pendingFocusExpenseId, setPendingFocusExpenseId] = useState(null);
 
-  // Invitation Flow State
   const [pendingInvite, setPendingInvite] = useState(null);
   const [inviteError, setInviteError] = useState("");
   const [forceAuthMode, setForceAuthMode] = useState(null);
@@ -61,14 +347,72 @@ function MainApp() {
     sessionStorage.getItem("budget_buddy_guest_recovery_code") || ""
   );
 
-  // Check URL invitation token or stored pending invitation
+  const finmateApi = useMemo(
+    () =>
+      createFastApiClient({
+        setAuthSession,
+        setGuestSession,
+        logout,
+        acceptInvite: (tok) => api.acceptInvitation(tok),
+      }),
+    [setAuthSession, setGuestSession, logout]
+  );
+
+  useEffect(() => {
+    // Support direct app links like https://domain.com/master-report?year=2026&month=12 and https://domain.com/admin
+    const pathname = window.location.pathname.toLowerCase();
+    if (pathname.startsWith("/master-report")) {
+      const qs = window.location.search || "";
+      window.history.replaceState({}, document.title, `/#/master-report${qs}`);
+    } else if (pathname.startsWith("/admin")) {
+      const qs = window.location.search || "";
+      window.history.replaceState({}, document.title, `/#/admin${qs}`);
+    }
+
+    const syncFromHash = () => {
+      const rawHash = window.location.hash.replace(/^#\/?/, "");
+      const pathOnly = rawHash.split("?")[0].toLowerCase();
+      if (!pathOnly || pathOnly === "home") {
+        setSelectedGroupId(null);
+        setActivePage("Dashboard");
+        return;
+      }
+      const [base, sub] = pathOnly.split("/");
+      if (base === "groups") {
+        setSelectedGroupId(null);
+        setActivePage("Groups");
+        return;
+      }
+      if (base === "group" && sub && /^\d+$/.test(sub)) {
+        setSelectedGroupId(parseInt(sub, 10));
+        setActivePage("Groups");
+        return;
+      }
+      if (base === "plan") {
+        setActivePage(sub === "goals" ? "Savings" : sub === "bills" ? "Recurring" : "Budgets");
+        return;
+      }
+      if (base === "alerts" && sub === "settings") {
+        setActivePage("AlertSettings");
+        return;
+      }
+      if (HASH_TO_PAGE[base]) {
+        setActivePage(HASH_TO_PAGE[base]);
+      }
+    };
+    syncFromHash();
+    window.addEventListener("hashchange", syncFromHash);
+    return () => window.removeEventListener("hashchange", syncFromHash);
+  }, []);
+
   useEffect(() => {
     const match = window.location.pathname.match(/\/invite\/([a-zA-Z0-9_-]+)/);
     const searchParam = new URLSearchParams(window.location.search).get("invite");
     const token = (match && match[1]) || searchParam || localStorage.getItem("budget_buddy_pending_invite");
 
     if (token) {
-      api.inspectInvitation(token)
+      api
+        .inspectInvitation(token)
         .then((data) => {
           setPendingInvite(data);
           setInviteError("");
@@ -84,24 +428,15 @@ function MainApp() {
 
     if (isAuthenticated && user) {
       if (user.is_guest) {
-        // Guests go straight to their Groups dashboard, never onboarding or personal finance
-        setShowOnboarding(false);
-        setActivePage((prev) =>
-          ["Groups", "Notifications", "Profile"].includes(prev) ? prev : "Groups"
-        );
-      } else {
-        const seen = localStorage.getItem("budget_buddy_onboarding_done");
-        if (!seen) {
-          setShowOnboarding(true);
-        }
+        setActivePage((prev) => (["Groups", "Notifications", "Profile"].includes(prev) ? prev : "Groups"));
       }
     }
   }, [isAuthenticated, user]);
 
-  // If a returning guest opens the site directly with a valid cookie session, open their joined group(s) directly
   useEffect(() => {
     if (isAuthenticated && user?.is_guest && !selectedGroupId && !pendingInvite) {
-      api.getGroups()
+      api
+        .getGroups()
         .then((grps) => {
           if (grps && grps.length === 1) {
             setSelectedGroupId(grps[0].id);
@@ -115,31 +450,14 @@ function MainApp() {
   const loadData = async () => {
     setIsRefreshing(true);
     try {
-      const health = await api.checkHealth();
-      setBackend(health);
-
       if (isAuthenticated) {
-        const [dash, grps, rec, pend, sav] = await Promise.all([
-          user?.is_guest ? Promise.resolve(null) : api.getDashboard(period, startDate, endDate),
-          api.getGroups().catch(() => []),
-          user?.is_guest ? Promise.resolve([]) : api.getRecurringExpenses().catch(() => []),
-          api.getPendingExpensesSummary().catch(() => ({ total_pending: 0, overdue_count: 0, awaiting_confirmation_count: 0 })),
-          user?.is_guest ? Promise.resolve(null) : api.getSavingsGoals().catch(() => null),
-        ]);
-        if (dash) {
-          setDashboardSummary(dash.summary || {});
-          setStats(dash.stats || []);
-          setSpendingData(dash.spendingData || []);
-          setCategoryData(dash.categoryData || []);
-          setTransactions(dash.transactions || []);
-        }
-        setUserGroups(grps || []);
-        setRecurringBills(rec || []);
+        const pend = await api.getPendingExpensesSummary().catch(() => ({
+          total_pending: 0,
+          overdue_count: 0,
+          awaiting_confirmation_count: 0,
+        }));
         if (pend) setPendingSummary(pend);
-        setSavingsGoals(sav || null);
       }
-    } catch (err) {
-      console.warn("API request failed:", err);
     } finally {
       setIsRefreshing(false);
     }
@@ -147,21 +465,9 @@ function MainApp() {
 
   useEffect(() => {
     if (isAuthenticated) {
-      loadData();
+      void loadData();
     }
-  }, [isAuthenticated, user, period, startDate, endDate]);
-
-  const handleAddExpense = async (formData) => {
-    await api.addExpense({
-      name: formData.name,
-      amount: parseFloat(formData.amount),
-      category: formData.category,
-      payment_method: formData.payment_method,
-      transaction_date: formData.date,
-      description: formData.description,
-    });
-    await loadData();
-  };
+  }, [isAuthenticated, user]);
 
   const handleLogout = async () => {
     const isConfirmed = await confirmAction({
@@ -169,7 +475,7 @@ function MainApp() {
       text: "Are you sure you want to sign out of FinMate?",
       confirmButtonText: "Yes, sign out",
       confirmButtonColor: "#172554",
-      icon: "question"
+      icon: "question",
     });
     if (isConfirmed) {
       await logout();
@@ -178,19 +484,6 @@ function MainApp() {
     }
   };
 
-  const handleSelectOnboardingPersonal = () => {
-    localStorage.setItem("budget_buddy_onboarding_done", "true");
-    setShowOnboarding(false);
-    setActivePage("Dashboard");
-  };
-
-  const handleSelectOnboardingGroup = () => {
-    localStorage.setItem("budget_buddy_onboarding_done", "true");
-    setShowOnboarding(false);
-    setActivePage("Groups");
-  };
-
-  // If session is verifying on startup, show clean loader
   if (authLoading) {
     return (
       <div className="auth-page-container">
@@ -198,9 +491,7 @@ function MainApp() {
           <div style={{ margin: "0 auto 12px", display: "inline-flex" }}>
             <FinMateLogo variant="stacked" size={56} theme="dark" subtitle="Smart Finance. Better Living." />
           </div>
-          <p style={{ color: "#CBD5E1", margin: "6px 0 0", fontSize: "0.86rem" }}>
-            Verifying your session...
-          </p>
+          <p style={{ color: "#CBD5E1", margin: "6px 0 0", fontSize: "0.86rem" }}>Verifying your session...</p>
         </div>
       </div>
     );
@@ -208,14 +499,13 @@ function MainApp() {
 
   const handleInviteJoinSuccess = (res) => {
     setPendingInvite(null);
-    if (res.recovery_code) {
-      setGuestRecoveryCode(res.recovery_code);
-    }
+    if (res.recovery_code) setGuestRecoveryCode(res.recovery_code);
     setSelectedGroupId(res.group_id);
     setGroupInitialTab("expenses");
     setActivePage("Groups");
     window.history.replaceState({}, document.title, "/");
-    loadData();
+    void loadData();
+    window.dispatchEvent(new Event("finmate-reload-store"));
   };
 
   const handleInviteOpenGroup = (groupId) => {
@@ -224,6 +514,7 @@ function MainApp() {
     setGroupInitialTab("expenses");
     setActivePage("Groups");
     window.history.replaceState({}, document.title, "/");
+    window.dispatchEvent(new Event("finmate-reload-store"));
   };
 
   const handleInviteClose = () => {
@@ -233,7 +524,6 @@ function MainApp() {
     window.history.replaceState({}, document.title, window.location.pathname.replace(/\/invite\/[a-zA-Z0-9_-]+/, "/"));
   };
 
-  // Unauthenticated state with an invalid/expired invitation URL
   if (!isAuthenticated && inviteError && !pendingInvite) {
     return (
       <div className="auth-page-container">
@@ -256,7 +546,6 @@ function MainApp() {
     );
   }
 
-  // Unauthenticated guest viewing direct invitation welcome screen (no login/registration wall!)
   if (!isAuthenticated && pendingInvite) {
     return (
       <div className="auth-page-container" style={{ background: "linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%)" }}>
@@ -276,215 +565,71 @@ function MainApp() {
     );
   }
 
-  // If not logged in and no pending invite to preview, show AuthPage (with Guest Restore option)
   if (!isAuthenticated && !pendingInvite) {
     return (
-      <Suspense fallback={
-        <div className="auth-page-container">
-          <FinMateLogo variant="stacked" size={56} theme="dark" subtitle="Smart Finance. Better Living." />
-        </div>
-      }>
-        <AuthPage
-          initialMode={forceAuthMode || (sessionExpired ? "guest_restore" : "login")}
-          sessionExpired={sessionExpired}
-        />
-      </Suspense>
+      <Auth
+        finmateApi={finmateApi}
+        initialMode={forceAuthMode || (sessionExpired ? "guest_restore" : "login")}
+        sessionExpired={sessionExpired}
+        onDone={() => setForceAuthMode(null)}
+      />
     );
   }
 
   const handleNotificationAction = (actionUrl) => {
     if (!actionUrl) return;
+    window.dispatchEvent(new Event("finmate-reload-store"));
     const match = actionUrl.match(/\/groups\/(\d+)(?:\?(.*))?/);
     if (match) {
       const gid = parseInt(match[1], 10);
       const query = new URLSearchParams(match[2] || "");
       const tab = query.get("tab") || "expenses";
-      const pendingExpId = query.get("pending_expense");
+      const pendingExpId = query.get("pending_expense") || query.get("expense_id");
       setSelectedGroupId(gid);
       setGroupInitialTab(tab);
       setPendingFocusExpenseId(pendingExpId ? parseInt(pendingExpId, 10) : null);
       setActivePage("Groups");
       return;
     }
-    if (actionUrl.startsWith("/budgets")) {
-      setActivePage("Budgets");
-    } else if (actionUrl.startsWith("/savings")) {
-      setActivePage("Savings");
-    } else if (actionUrl.startsWith("/recurring")) {
-      setActivePage("Recurring");
-    } else if (actionUrl.startsWith("/expenses")) {
-      setActivePage("Expenses");
-    } else if (actionUrl.startsWith("/reports")) {
-      setActivePage("Reports");
-    }
-  };
-
-  const renderActiveModule = () => {
-    // Strictly restrict guest users to their joined Groups, Activity, and Profile
-    if (user?.is_guest) {
-      switch (activePage) {
-        case "Notifications":
-          return <NotificationsPage onOpenAction={handleNotificationAction} />;
-        case "Group Inbox":
-          return (
-            <GroupInboxPage
-              currentUser={user}
-              onOpenGroup={handleInviteOpenGroup}
-            />
-          );
-        case "Profile":
-          return <ProfilePage />;
-        case "More":
-          return <MorePage onNavigate={setActivePage} onLogout={handleLogout} />;
-        case "Groups":
-        default:
-          return (
-            <GroupsPage
-              currentUser={user}
-              selectedGroupId={selectedGroupId}
-              onSelectGroup={setSelectedGroupId}
-              initialTab={groupInitialTab}
-              initialPendingExpenseId={pendingFocusExpenseId}
-              onPendingHandled={() => setPendingFocusExpenseId(null)}
-              externalAddTrigger={groupExpenseTrigger}
-            />
-          );
-      }
-    }
-
-    const dashProps = {
-      summary: dashboardSummary,
-      stats,
-      spendingData,
-      categoryData,
-      transactions,
-      recurringBills,
-      userGroups,
-      savingsData: savingsGoals,
-      pendingSummary,
-      period,
-      onPeriodChange: setPeriod,
-      startDate,
-      endDate,
-      onDateChange: (s, e) => {
-        setStartDate(s);
-        setEndDate(e);
-      },
-      onAddExpense: handleAddExpense,
-      onRefresh: loadData,
-      onNavigate: setActivePage,
-      onOpenGroup: handleInviteOpenGroup,
-    };
-
-    switch (activePage) {
-      case "Dashboard":
-        return <Dashboard {...dashProps} />;
-      case "Groups":
-        return (
-          <GroupsPage
-            currentUser={user}
-            selectedGroupId={selectedGroupId}
-            onSelectGroup={setSelectedGroupId}
-            initialTab={groupInitialTab}
-            initialPendingExpenseId={pendingFocusExpenseId}
-            onPendingHandled={() => setPendingFocusExpenseId(null)}
-            externalAddTrigger={groupExpenseTrigger}
-          />
-        );
-      case "Income":
-        return <IncomePage />;
-      case "Expenses":
-        return <ExpensesPage />;
-      case "Transactions":
-        return <TransactionsPage />;
-      case "Categories":
-        return <CategoriesPage />;
-      case "Budgets":
-        return <BudgetsPage />;
-      case "Savings":
-        return <SavingsPage />;
-      case "Recurring":
-        return <RecurringPage />;
-      case "Reports":
-        return <ReportsPage />;
-      case "Group Inbox":
-        return <GroupInboxPage currentUser={user} onOpenGroup={handleInviteOpenGroup} />;
-      case "Notifications":
-        return <NotificationsPage onOpenAction={handleNotificationAction} />;
-      case "Profile":
-        return <ProfilePage />;
-      case "More":
-        return <MorePage onNavigate={setActivePage} onLogout={handleLogout} />;
-      default:
-        return <Dashboard {...dashProps} />;
-    }
+    if (actionUrl.startsWith("/budgets")) setActivePage("Budgets");
+    else if (actionUrl.startsWith("/savings")) setActivePage("Savings");
+    else if (actionUrl.startsWith("/recurring")) setActivePage("Recurring");
+    else if (actionUrl.startsWith("/expenses")) setActivePage("Transactions");
+    else if (actionUrl.startsWith("/master-report")) {
+      window.location.hash = actionUrl.startsWith("/") ? `#${actionUrl}` : `#/${actionUrl}`;
+      setActivePage("MasterReport");
+    } else if (actionUrl.startsWith("/reports")) setActivePage("Reports");
+    else if (actionUrl.startsWith("/profile")) {
+      const qIdx = actionUrl.indexOf("?");
+      const query = new URLSearchParams(qIdx >= 0 ? actionUrl.slice(qIdx + 1) : "");
+      setActivePage(query.get("tab") === "security" ? "Security" : "Profile");
+    } else if (actionUrl.startsWith("/notifications")) setActivePage("Notifications");
+    else if (actionUrl.startsWith("/dashboard")) setActivePage("Dashboard");
   };
 
   return (
-    <>
-      <Layout
+    <FinmateProvider api={finmateApi}>
+      <Phase4Workspace
         activePage={activePage}
         setActivePage={setActivePage}
-        backend={backend}
-        onRefresh={loadData}
-        isRefreshing={isRefreshing}
         user={user}
         onLogout={handleLogout}
-        onOpenAuth={() => {}}
+        onRefreshLegacy={loadData}
+        isRefreshing={isRefreshing}
         selectedGroupId={selectedGroupId}
-        onSelectGroup={setSelectedGroupId}
+        setSelectedGroupId={setSelectedGroupId}
+        groupInitialTab={groupInitialTab}
+        pendingFocusExpenseId={pendingFocusExpenseId}
+        setPendingFocusExpenseId={setPendingFocusExpenseId}
         pendingSummary={pendingSummary}
-        onTriggerGroupExpense={() => setGroupExpenseTrigger((prev) => prev + 1)}
-      >
-        {user?.is_guest && guestRecoveryCode && (
-          <div
-            style={{
-              background: "#eef2ff",
-              border: "1px solid #c7d2fe",
-              borderRadius: "14px",
-              padding: "12px 16px",
-              marginBottom: "14px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "12px",
-              flexWrap: "wrap",
-            }}
-          >
-            <div style={{ fontSize: "0.84rem", color: "#312e81" }}>
-              <strong>Guest Session Active:</strong> Save your recovery code{" "}
-              <code style={{ background: "#ffffff", padding: "2px 8px", borderRadius: "6px", fontWeight: 800, color: "#4f46e5" }}>
-                {guestRecoveryCode}
-              </code>{" "}
-              to restore access if your browser session expires later.
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setGuestRecoveryCode("");
-                sessionStorage.removeItem("budget_buddy_guest_recovery_code");
-              }}
-              style={{
-                background: "#4f46e5",
-                color: "#ffffff",
-                border: "none",
-                borderRadius: "8px",
-                padding: "6px 12px",
-                fontSize: "0.78rem",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              Got it
-            </button>
-          </div>
-        )}
-        <Suspense fallback={<PageSkeleton />}>
-          {renderActiveModule()}
-        </Suspense>
-      </Layout>
+        guestRecoveryCode={guestRecoveryCode}
+        onDismissRecoveryCode={() => {
+          setGuestRecoveryCode("");
+          sessionStorage.removeItem("budget_buddy_guest_recovery_code");
+        }}
+        onNotificationAction={handleNotificationAction}
+      />
 
-      {/* Dedicated Join Group Invitation Sheet matching reference screenshot */}
       {pendingInvite && (
         <Suspense fallback={null}>
           <InvitePreviewSheet
@@ -495,28 +640,16 @@ function MainApp() {
           />
         </Suspense>
       )}
-
-      {/* Onboarding Modal for New Sessions */}
-      {showOnboarding && (
-        <Suspense fallback={null}>
-          <OnboardingModal
-            onSelectPersonal={handleSelectOnboardingPersonal}
-            onSelectGroup={handleSelectOnboardingGroup}
-            onClose={() => {
-              localStorage.setItem("budget_buddy_onboarding_done", "true");
-              setShowOnboarding(false);
-            }}
-          />
-        </Suspense>
-      )}
-    </>
+    </FinmateProvider>
   );
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <MainApp />
-    </AuthProvider>
+    <ToastProvider>
+      <AuthProvider>
+        <MainApp />
+      </AuthProvider>
+    </ToastProvider>
   );
 }

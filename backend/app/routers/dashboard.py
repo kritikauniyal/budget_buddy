@@ -2,11 +2,12 @@ import datetime
 from decimal import Decimal
 from collections import defaultdict
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models.models import User, ExpenseCategory, IncomeCategory, Expense, Income, MonthlyBudget
+from app.models.models import User, ExpenseCategory, IncomeCategory, Expense, Income, MonthlyBudget, UnusualSpendingAlert
 from app.dependencies.auth import get_current_user
+from app.services.smart_alerts import get_user_unusual_spending_alerts
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard Analytics"])
@@ -146,23 +147,43 @@ def get_dashboard_summary(
     avail_balance = tot_income - tot_expense
     savings = max(0.0, avail_balance)
 
-    # Monthly Budget
-    today = datetime.date.today()
+    # Monthly Budget (evaluated over configured monthly/custom budget bounds)
+    from decimal import Decimal
+    from app.services.smart_alerts import _get_period_bounds, _eval_threshold
+    from app.services.recurring_scheduler import get_configured_today
+
+    today = get_configured_today()
     mb = db.query(MonthlyBudget).filter(
         MonthlyBudget.user_id == user.id,
         MonthlyBudget.month == today.month,
         MonthlyBudget.year == today.year
     ).first()
-    budget_val = float(mb.total_budget) if mb else 0.0
-    rem_budget = max(0.0, budget_val - tot_expense) if budget_val > 0 else 0.0
-    utilization = (tot_expense / budget_val * 100) if budget_val > 0 else 0.0
 
-    alert = "normal"
-    if budget_val > 0:
-        if utilization >= 100:
-            alert = "exceeded_100"
-        elif utilization >= 80:
-            alert = "warning_80"
+    budget_val_dec = Decimal(str(mb.total_budget or 0)) if mb else Decimal("0.00")
+    if mb and budget_val_dec > Decimal("0.00"):
+        b_start, b_end = _get_period_bounds(mb)
+        mb_expenses = db.query(Expense).filter(
+            Expense.user_id == user.id,
+            Expense.transaction_date >= b_start,
+            Expense.transaction_date <= b_end,
+        ).all()
+        mb_spent_dec = sum((Decimal(str(e.amount)) for e in mb_expenses), Decimal("0.00"))
+        rem_budget_dec = max(Decimal("0.00"), budget_val_dec - mb_spent_dec)
+        utilization = float((mb_spent_dec / budget_val_dec) * Decimal("100"))
+        thresh = _eval_threshold(mb_spent_dec, budget_val_dec)
+        alert = (
+            "exceeded_100" if thresh == 101
+            else "limit_100" if thresh == 100
+            else "warning_80" if thresh == 80
+            else "normal"
+        )
+    else:
+        rem_budget_dec = Decimal("0.00")
+        utilization = 0.0
+        alert = "normal"
+
+    budget_val = float(budget_val_dec)
+    rem_budget = float(rem_budget_dec)
 
     # Highest spending category
     cat_map = {c.id: c.name for c in db.query(ExpenseCategory).all()}
@@ -329,6 +350,46 @@ def get_category_analytics(
             )
         )
     return results
+
+
+class UnusualAlertOut(BaseModel):
+    id: int
+    title: str
+    reason: str
+    category: str
+    comparison_period: str
+    current_amount: float
+    baseline_amount: float
+    spending_difference: float
+    percent_increase: float
+    generated_at: str
+
+
+@router.get("/unusual-spending-alerts", response_model=List[UnusualAlertOut])
+def get_dashboard_unusual_alerts(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if current_user.is_guest:
+        return []
+    return get_user_unusual_spending_alerts(db, current_user.id)
+
+
+@router.post("/unusual-spending-alerts/{alert_id}/dismiss")
+def dismiss_dashboard_unusual_alert(
+    alert_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    alert = db.query(UnusualSpendingAlert).filter(
+        UnusualSpendingAlert.id == alert_id,
+        UnusualSpendingAlert.user_id == current_user.id,
+    ).first()
+    if not alert:
+        raise HTTPException(status_code=404, detail="Unusual spending alert not found")
+    alert.is_dismissed = True
+    db.commit()
+    return {"message": "Alert dismissed"}
 
 
 @router.get("", response_model=FullDashboardResponse)

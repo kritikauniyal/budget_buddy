@@ -19,6 +19,10 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     password: str
     invitation_token: Optional[str] = None
+    utm_source: Optional[str] = None
+    utm_medium: Optional[str] = None
+    utm_campaign: Optional[str] = None
+    referral_code: Optional[str] = None
 
 class UserLogin(BaseModel):
     email: str
@@ -28,6 +32,7 @@ class UserOut(UserBase):
     id: int
     is_active: bool
     is_guest: Optional[bool] = False
+    is_admin: Optional[bool] = False
     auth_provider: Optional[str] = "local"
     profile_image: Optional[str] = None
     created_at: datetime
@@ -139,6 +144,9 @@ class GroupCreate(BaseModel):
     group_type: Optional[str] = "Friends"  # Friends, Family, Roommates, Trip, Office, Other
     image_url: Optional[str] = None
     currency: Optional[str] = "₹"
+    required_approvals: int = 1
+    default_split_type: Optional[str] = "equal"
+    default_payment_method: Optional[str] = "UPI"
     contacts_to_invite: Optional[List[ContactInviteInput]] = []
 
 class GroupUpdate(BaseModel):
@@ -147,6 +155,9 @@ class GroupUpdate(BaseModel):
     group_type: Optional[str] = None
     image_url: Optional[str] = None
     currency: Optional[str] = None
+    required_approvals: Optional[int] = None
+    default_split_type: Optional[str] = None
+    default_payment_method: Optional[str] = None
 
 class GroupMemberOut(BaseModel):
     id: int
@@ -166,6 +177,9 @@ class GroupOut(BaseModel):
     group_type: str
     image_url: Optional[str] = None
     currency: str
+    required_approvals: int = 1
+    default_split_type: str = "equal"
+    default_payment_method: str = "UPI"
     created_by: int
     created_at: str
     member_count: int
@@ -195,6 +209,7 @@ class GroupExpenseCreate(BaseModel):
     receipt_url: Optional[str] = None
     participant_ids: Optional[List[int]] = None  # for equal split
     splits: Optional[List[GroupExpenseSplitCreate]] = None  # for custom split
+    client_request_id: Optional[str] = None
 
 class GroupExpenseConfirmRequest(BaseModel):
     amount: Decimal
@@ -209,6 +224,14 @@ class GroupExpenseConfirmRequest(BaseModel):
     receipt_url: Optional[str] = None
     participant_ids: Optional[List[int]] = None
     splits: Optional[List[GroupExpenseSplitCreate]] = None
+
+class GroupExpenseMetadataUpdate(BaseModel):
+    title: Optional[str] = None
+    category_name: Optional[str] = None
+    payment_method: Optional[str] = None
+    expense_date: Optional[str] = None
+    description: Optional[str] = None
+    receipt_url: Optional[str] = None
 
 class GroupExpenseSplitOut(BaseModel):
     id: int
@@ -248,6 +271,11 @@ class GroupExpenseOut(BaseModel):
     is_overdue: bool = False
     hours_pending: float = 0.0
     reminder_stage_sent: int = 0
+    approvals_count: int = 0
+    required_approvals: int = 1
+    my_approval: Optional[str] = None
+    can_approve: bool = False
+    approvers: List[Dict[str, Any]] = []
     created_at: str
 
 class PendingExpenseReminderOut(BaseModel):
@@ -275,6 +303,9 @@ class GroupSettlementCreate(BaseModel):
     payment_date: Optional[str] = None
     receipt_url: Optional[str] = None
     notes: Optional[str] = None
+    settlement_type: Optional[str] = None  # full | partial | None (auto-determined)
+    allow_overpayment: bool = False
+    client_request_id: Optional[str] = None
 
 class GroupSettlementOut(BaseModel):
     id: int
@@ -288,7 +319,15 @@ class GroupSettlementOut(BaseModel):
     payment_date: Optional[str] = None
     receipt_url: Optional[str] = None
     status: str = "recorded"
+    settlement_type: str = "full"
+    remaining_balance_after: Optional[float] = None
     notes: Optional[str] = None
+    created_by: Optional[int] = None
+    confirmed_by_name: Optional[str] = None
+    confirmed_at: Optional[str] = None
+    cancelled_at: Optional[str] = None
+    can_confirm: bool = False
+    can_cancel: bool = False
     settled_at: str
 
 class MemberBalance(BaseModel):

@@ -1,5 +1,5 @@
 import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -44,12 +44,14 @@ class SavingsGoalOut(BaseModel):
     target_date: Optional[str] = None
     description: Optional[str] = None
     status: str
+    is_overdue: bool = False
     created_at: str
 
 
 class SavingsSummaryOut(BaseModel):
     total_goals: int
     active_goals: int
+    overdue_goals: int
     completed_goals: int
     total_target: float
     total_saved: float
@@ -66,11 +68,42 @@ class SavingsTxOut(BaseModel):
     created_at: str
 
 
+def _money(val) -> Decimal:
+    try:
+        dec = Decimal(str(val))
+    except (InvalidOperation, ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid monetary amount.")
+    if not dec.is_finite():
+        raise HTTPException(status_code=400, detail="Invalid monetary amount.")
+    return dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _require_registered(current_user: User) -> None:
+    if current_user.is_guest:
+        raise HTTPException(
+            status_code=403,
+            detail="Savings goals are available for registered accounts.",
+        )
+
+
+def _compute_goal_status(
+    target_amount: Decimal,
+    saved_amount: Decimal,
+    target_date: Optional[datetime.date],
+) -> str:
+    if target_amount > Decimal("0.00") and saved_amount >= target_amount:
+        return "completed"
+    if target_date is not None and target_date < datetime.date.today():
+        return "overdue"
+    return "active"
+
+
 def _to_goal_out(g: SavingsGoal) -> SavingsGoalOut:
-    tgt = Decimal(str(g.target_amount or 0))
-    svd = Decimal(str(g.saved_amount or 0))
+    tgt = _money(g.target_amount or 0)
+    svd = _money(g.saved_amount or 0)
     rem = max(Decimal("0.00"), tgt - svd)
     pct = float((svd / tgt) * Decimal("100")) if tgt > 0 else 0.0
+    status_val = _compute_goal_status(tgt, svd, g.target_date)
     return SavingsGoalOut(
         id=g.id,
         name=g.name,
@@ -80,7 +113,8 @@ def _to_goal_out(g: SavingsGoal) -> SavingsGoalOut:
         progress_percentage=round(min(pct, 999.9), 1),
         target_date=g.target_date.strftime("%Y-%m-%d") if g.target_date else None,
         description=g.description,
-        status=g.status or ("completed" if tgt > 0 and svd >= tgt else "active"),
+        status=status_val,
+        is_overdue=(status_val == "overdue"),
         created_at=g.created_at.strftime("%b %d, %Y") if g.created_at else "",
     )
 
@@ -90,8 +124,7 @@ def get_savings_goals(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if current_user.is_guest:
-        raise HTTPException(status_code=403, detail="Savings goals are available for registered accounts.")
+    _require_registered(current_user)
 
     goals = (
         db.query(SavingsGoal)
@@ -101,14 +134,17 @@ def get_savings_goals(
     )
 
     out_goals = [_to_goal_out(g) for g in goals]
-    total_target = sum((Decimal(str(g.target_amount or 0)) for g in goals), Decimal("0.00"))
-    total_saved = sum((Decimal(str(g.saved_amount or 0)) for g in goals), Decimal("0.00"))
+    total_target = sum((_money(g.target_amount or 0) for g in goals), Decimal("0.00"))
+    total_saved = sum((_money(g.saved_amount or 0) for g in goals), Decimal("0.00"))
     overall_pct = float((total_saved / total_target) * Decimal("100")) if total_target > 0 else 0.0
     completed = sum(1 for g in out_goals if g.status == "completed")
+    overdue = sum(1 for g in out_goals if g.status == "overdue")
+    active = len(out_goals) - completed - overdue
 
     return SavingsSummaryOut(
         total_goals=len(out_goals),
-        active_goals=len(out_goals) - completed,
+        active_goals=active,
+        overdue_goals=overdue,
         completed_goals=completed,
         total_target=round(float(total_target), 2),
         total_saved=round(float(total_saved), 2),
@@ -123,14 +159,18 @@ def create_savings_goal(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if current_user.is_guest:
-        raise HTTPException(status_code=403, detail="Guest accounts cannot create savings goals.")
-    if not body.name.strip():
+    _require_registered(current_user)
+    clean_name = (body.name or "").strip()
+    if not clean_name:
         raise HTTPException(status_code=400, detail="Goal name is required.")
-    if body.target_amount <= 0:
+    if len(clean_name) > 150:
+        raise HTTPException(status_code=400, detail="Goal name must be 150 characters or fewer.")
+
+    target_amt = _money(body.target_amount)
+    if target_amt <= Decimal("0.00"):
         raise HTTPException(status_code=400, detail="Target amount must be greater than 0.")
-    initial_saved = Decimal(str(body.saved_amount or 0))
-    if initial_saved < 0:
+    initial_saved = _money(body.saved_amount or 0)
+    if initial_saved < Decimal("0.00"):
         raise HTTPException(status_code=400, detail="Saved amount cannot be negative.")
 
     t_date = None
@@ -140,39 +180,46 @@ def create_savings_goal(
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid target_date format (expected YYYY-MM-DD)")
 
-    status_val = "completed" if initial_saved >= Decimal(str(body.target_amount)) else "active"
-    goal = SavingsGoal(
-        user_id=current_user.id,
-        name=body.name.strip(),
-        target_amount=body.target_amount,
-        saved_amount=initial_saved,
-        target_date=t_date,
-        description=body.description.strip() if body.description else None,
-        status=status_val,
-    )
-    db.add(goal)
-    db.flush()
-
-    if initial_saved > 0:
-        db.add(SavingsGoalTransaction(
-            goal_id=goal.id,
+    status_val = _compute_goal_status(target_amt, initial_saved, t_date)
+    try:
+        goal = SavingsGoal(
             user_id=current_user.id,
-            tx_type="deposit",
-            amount=initial_saved,
-            note="Initial savings balance",
-        ))
+            name=clean_name,
+            target_amount=target_amt,
+            saved_amount=initial_saved,
+            target_date=t_date,
+            description=body.description.strip() if body.description and body.description.strip() else None,
+            status=status_val,
+        )
+        db.add(goal)
+        db.flush()
 
-    log_user_activity(
-        db,
-        current_user.id,
-        "savings_goal_created",
-        f"Created savings goal '{goal.name}' (Target: ₹{float(goal.target_amount):,.2f})",
-        entity_type="savings_goal",
-        entity_id=goal.id,
-    )
-    db.commit()
-    db.refresh(goal)
-    return _to_goal_out(goal)
+        if initial_saved > Decimal("0.00"):
+            db.add(SavingsGoalTransaction(
+                goal_id=goal.id,
+                user_id=current_user.id,
+                tx_type="deposit",
+                amount=initial_saved,
+                note="Initial savings balance",
+            ))
+
+        log_user_activity(
+            db,
+            current_user.id,
+            "savings_goal_created",
+            f"Created savings goal '{goal.name}' (Target: ₹{float(goal.target_amount):,.2f})",
+            entity_type="savings_goal",
+            entity_id=goal.id,
+        )
+        db.commit()
+        db.refresh(goal)
+        return _to_goal_out(goal)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.put("/{goal_id}", response_model=SavingsGoalOut)
@@ -182,46 +229,94 @@ def update_savings_goal(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    goal = db.query(SavingsGoal).filter(
-        SavingsGoal.id == goal_id,
-        SavingsGoal.user_id == current_user.id,
-    ).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail="Savings goal not found")
+    _require_registered(current_user)
+    try:
+        goal = (
+            db.query(SavingsGoal)
+            .filter(
+                SavingsGoal.id == goal_id,
+                SavingsGoal.user_id == current_user.id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if not goal:
+            raise HTTPException(status_code=404, detail="Savings goal not found")
 
-    if body.name is not None and body.name.strip():
-        goal.name = body.name.strip()
-    if body.target_amount is not None:
-        if body.target_amount <= 0:
-            raise HTTPException(status_code=400, detail="Target amount must be greater than 0.")
-        goal.target_amount = body.target_amount
-    if body.saved_amount is not None:
-        if body.saved_amount < 0:
-            raise HTTPException(status_code=400, detail="Saved amount cannot be negative.")
-        goal.saved_amount = body.saved_amount
-    if body.target_date is not None:
-        if body.target_date == "":
-            goal.target_date = None
-        else:
-            try:
-                goal.target_date = datetime.datetime.strptime(body.target_date, "%Y-%m-%d").date()
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid target_date format")
-    if body.description is not None:
-        goal.description = body.description.strip() or None
+        was_completed = goal.status == "completed" or (
+            _money(goal.target_amount) > 0 and _money(goal.saved_amount) >= _money(goal.target_amount)
+        )
+        old_saved = _money(goal.saved_amount or 0)
 
-    goal.status = "completed" if Decimal(str(goal.saved_amount)) >= Decimal(str(goal.target_amount)) else "active"
-    log_user_activity(
-        db,
-        current_user.id,
-        "savings_goal_updated",
-        f"Updated savings goal '{goal.name}'",
-        entity_type="savings_goal",
-        entity_id=goal.id,
-    )
-    db.commit()
-    db.refresh(goal)
-    return _to_goal_out(goal)
+        if body.name is not None:
+            clean_name = body.name.strip()
+            if not clean_name:
+                raise HTTPException(status_code=400, detail="Goal name cannot be empty.")
+            if len(clean_name) > 150:
+                raise HTTPException(status_code=400, detail="Goal name must be 150 characters or fewer.")
+            goal.name = clean_name
+        if body.target_amount is not None:
+            target_amt = _money(body.target_amount)
+            if target_amt <= Decimal("0.00"):
+                raise HTTPException(status_code=400, detail="Target amount must be greater than 0.")
+            goal.target_amount = target_amt
+        if body.saved_amount is not None:
+            new_saved = _money(body.saved_amount)
+            if new_saved < Decimal("0.00"):
+                raise HTTPException(status_code=400, detail="Saved amount cannot be negative.")
+            goal.saved_amount = new_saved
+            diff = new_saved - old_saved
+            if diff != Decimal("0.00"):
+                db.add(SavingsGoalTransaction(
+                    goal_id=goal.id,
+                    user_id=current_user.id,
+                    tx_type="deposit" if diff > 0 else "withdraw",
+                    amount=abs(diff),
+                    note="Adjusted saved balance during goal edit",
+                ))
+        if body.target_date is not None:
+            if body.target_date == "":
+                goal.target_date = None
+            else:
+                try:
+                    goal.target_date = datetime.datetime.strptime(body.target_date, "%Y-%m-%d").date()
+                except ValueError:
+                    raise HTTPException(status_code=400, detail="Invalid target_date format (expected YYYY-MM-DD)")
+        if body.description is not None:
+            goal.description = body.description.strip() or None
+
+        cur_tgt = _money(goal.target_amount)
+        cur_svd = _money(goal.saved_amount)
+        goal.status = _compute_goal_status(cur_tgt, cur_svd, goal.target_date)
+
+        if goal.status == "completed" and not was_completed:
+            create_notification_if_enabled(
+                db,
+                current_user.id,
+                f"Savings Goal Reached: {goal.name}",
+                f"Congratulations! You reached your ₹{float(cur_tgt):,.2f} target for '{goal.name}'.",
+                notif_type="savings_goal",
+                action_url="/savings",
+                pref_field="savings_alerts",
+            )
+
+        log_user_activity(
+            db,
+            current_user.id,
+            "savings_goal_updated",
+            f"Updated savings goal '{goal.name}'",
+            entity_type="savings_goal",
+            entity_id=goal.id,
+        )
+        db.commit()
+        db.refresh(goal)
+        return _to_goal_out(goal)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.delete("/{goal_id}")
@@ -230,25 +325,38 @@ def delete_savings_goal(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    goal = db.query(SavingsGoal).filter(
-        SavingsGoal.id == goal_id,
-        SavingsGoal.user_id == current_user.id,
-    ).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail="Savings goal not found")
+    _require_registered(current_user)
+    try:
+        goal = (
+            db.query(SavingsGoal)
+            .filter(
+                SavingsGoal.id == goal_id,
+                SavingsGoal.user_id == current_user.id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if not goal:
+            raise HTTPException(status_code=404, detail="Savings goal not found")
 
-    name = goal.name
-    db.delete(goal)
-    log_user_activity(
-        db,
-        current_user.id,
-        "savings_goal_deleted",
-        f"Deleted savings goal '{name}'",
-        entity_type="savings_goal",
-        entity_id=goal_id,
-    )
-    db.commit()
-    return {"message": f"Savings goal '{name}' deleted"}
+        name = goal.name
+        db.delete(goal)
+        log_user_activity(
+            db,
+            current_user.id,
+            "savings_goal_deleted",
+            f"Deleted savings goal '{name}'",
+            entity_type="savings_goal",
+            entity_id=goal_id,
+        )
+        db.commit()
+        return {"message": f"Savings goal '{name}' deleted"}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.post("/{goal_id}/deposit", response_model=SavingsGoalOut)
@@ -258,53 +366,68 @@ def deposit_to_goal(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if body.amount <= 0:
+    _require_registered(current_user)
+    dep = _money(body.amount)
+    if dep <= Decimal("0.00"):
         raise HTTPException(status_code=400, detail="Deposit amount must be greater than 0.")
 
-    goal = db.query(SavingsGoal).filter(
-        SavingsGoal.id == goal_id,
-        SavingsGoal.user_id == current_user.id,
-    ).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail="Savings goal not found")
+    try:
+        goal = (
+            db.query(SavingsGoal)
+            .filter(
+                SavingsGoal.id == goal_id,
+                SavingsGoal.user_id == current_user.id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if not goal:
+            raise HTTPException(status_code=404, detail="Savings goal not found")
 
-    prev_saved = Decimal(str(goal.saved_amount or 0))
-    new_saved = prev_saved + Decimal(str(body.amount))
-    goal.saved_amount = new_saved
-    was_completed = goal.status == "completed"
-    is_now_completed = new_saved >= Decimal(str(goal.target_amount))
-    goal.status = "completed" if is_now_completed else "active"
+        tgt = _money(goal.target_amount or 0)
+        prev_saved = _money(goal.saved_amount or 0)
+        new_saved = prev_saved + dep
+        was_completed = goal.status == "completed" or (tgt > 0 and prev_saved >= tgt)
+        goal.saved_amount = new_saved
+        goal.status = _compute_goal_status(tgt, new_saved, goal.target_date)
 
-    db.add(SavingsGoalTransaction(
-        goal_id=goal.id,
-        user_id=current_user.id,
-        tx_type="deposit",
-        amount=body.amount,
-        note=body.note.strip() if body.note else "Added savings contribution",
-    ))
+        clean_note = body.note.strip() if body.note and body.note.strip() else "Added savings contribution"
+        db.add(SavingsGoalTransaction(
+            goal_id=goal.id,
+            user_id=current_user.id,
+            tx_type="deposit",
+            amount=dep,
+            note=clean_note[:255],
+        ))
 
-    if is_now_completed and not was_completed:
-        create_notification_if_enabled(
+        if goal.status == "completed" and not was_completed:
+            create_notification_if_enabled(
+                db,
+                current_user.id,
+                f"Savings Goal Reached: {goal.name}",
+                f"Congratulations! You reached your ₹{float(tgt):,.2f} target for '{goal.name}'.",
+                notif_type="savings_goal",
+                action_url="/savings",
+                pref_field="savings_alerts",
+            )
+
+        log_user_activity(
             db,
             current_user.id,
-            f"Savings Goal Reached: {goal.name}",
-            f"Congratulations! You reached your ₹{float(goal.target_amount):,.2f} target for '{goal.name}'.",
-            notif_type="savings_goal",
-            action_url="/savings",
-            pref_field="savings_alerts",
+            "savings_deposit",
+            f"Added ₹{float(dep):,.2f} to savings goal '{goal.name}'",
+            entity_type="savings_goal",
+            entity_id=goal.id,
         )
-
-    log_user_activity(
-        db,
-        current_user.id,
-        "savings_deposit",
-        f"Added ₹{float(body.amount):,.2f} to savings goal '{goal.name}'",
-        entity_type="savings_goal",
-        entity_id=goal.id,
-    )
-    db.commit()
-    db.refresh(goal)
-    return _to_goal_out(goal)
+        db.commit()
+        db.refresh(goal)
+        return _to_goal_out(goal)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.post("/{goal_id}/withdraw", response_model=SavingsGoalOut)
@@ -314,42 +437,61 @@ def withdraw_from_goal(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if body.amount <= 0:
+    _require_registered(current_user)
+    wd = _money(body.amount)
+    if wd <= Decimal("0.00"):
         raise HTTPException(status_code=400, detail="Withdrawal amount must be greater than 0.")
 
-    goal = db.query(SavingsGoal).filter(
-        SavingsGoal.id == goal_id,
-        SavingsGoal.user_id == current_user.id,
-    ).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail="Savings goal not found")
+    try:
+        goal = (
+            db.query(SavingsGoal)
+            .filter(
+                SavingsGoal.id == goal_id,
+                SavingsGoal.user_id == current_user.id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if not goal:
+            raise HTTPException(status_code=404, detail="Savings goal not found")
 
-    prev_saved = Decimal(str(goal.saved_amount or 0))
-    wd = Decimal(str(body.amount))
-    if wd > prev_saved:
-        raise HTTPException(status_code=400, detail=f"Cannot withdraw ₹{float(wd):,.2f}; current saved balance is ₹{float(prev_saved):,.2f}.")
+        tgt = _money(goal.target_amount or 0)
+        prev_saved = _money(goal.saved_amount or 0)
+        if wd > prev_saved:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot withdraw ₹{float(wd):,.2f}; current saved balance is ₹{float(prev_saved):,.2f}.",
+            )
 
-    goal.saved_amount = prev_saved - wd
-    goal.status = "completed" if goal.saved_amount >= Decimal(str(goal.target_amount)) else "active"
+        new_saved = prev_saved - wd
+        goal.saved_amount = new_saved
+        goal.status = _compute_goal_status(tgt, new_saved, goal.target_date)
 
-    db.add(SavingsGoalTransaction(
-        goal_id=goal.id,
-        user_id=current_user.id,
-        tx_type="withdraw",
-        amount=body.amount,
-        note=body.note.strip() if body.note else "Withdrew from savings goal",
-    ))
-    log_user_activity(
-        db,
-        current_user.id,
-        "savings_withdraw",
-        f"Withdrew ₹{float(wd):,.2f} from savings goal '{goal.name}'",
-        entity_type="savings_goal",
-        entity_id=goal.id,
-    )
-    db.commit()
-    db.refresh(goal)
-    return _to_goal_out(goal)
+        clean_note = body.note.strip() if body.note and body.note.strip() else "Withdrew from savings goal"
+        db.add(SavingsGoalTransaction(
+            goal_id=goal.id,
+            user_id=current_user.id,
+            tx_type="withdraw",
+            amount=wd,
+            note=clean_note[:255],
+        ))
+        log_user_activity(
+            db,
+            current_user.id,
+            "savings_withdraw",
+            f"Withdrew ₹{float(wd):,.2f} from savings goal '{goal.name}'",
+            entity_type="savings_goal",
+            entity_id=goal.id,
+        )
+        db.commit()
+        db.refresh(goal)
+        return _to_goal_out(goal)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.get("/{goal_id}/history", response_model=List[SavingsTxOut])
@@ -358,6 +500,7 @@ def get_goal_history(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_registered(current_user)
     goal = db.query(SavingsGoal).filter(
         SavingsGoal.id == goal_id,
         SavingsGoal.user_id == current_user.id,
@@ -367,7 +510,10 @@ def get_goal_history(
 
     rows = (
         db.query(SavingsGoalTransaction)
-        .filter(SavingsGoalTransaction.goal_id == goal_id)
+        .filter(
+            SavingsGoalTransaction.goal_id == goal_id,
+            SavingsGoalTransaction.user_id == current_user.id,
+        )
         .order_by(SavingsGoalTransaction.created_at.desc(), SavingsGoalTransaction.id.desc())
         .all()
     )
